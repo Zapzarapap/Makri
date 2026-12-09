@@ -1,0 +1,706 @@
+'use strict';
+
+/* ---------- Grundlagen ---------- */
+const KEY = 'makri.v1';
+const NUT = ['kcal', 'protein', 'carbs', 'sugar', 'fat'];
+const LABEL = { kcal: 'Kalorien', protein: 'Eiweiß', carbs: 'Kohlenhydrate', sugar: 'Zucker', fat: 'Fett' };
+const SHORT = { protein: 'E', carbs: 'KH', sugar: 'Zu', fat: 'F' };
+
+const $ = s => document.querySelector(s);
+const view = $('#view');
+
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const num = v => Number(String(v ?? '').replace(',', '.')) || 0;
+const fmt = (v, d = 0) => Number(v || 0).toLocaleString('de-DE', { maximumFractionDigits: d });
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const parseIso = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (s, n) => { const d = parseIso(s); d.setDate(d.getDate() + n); return iso(d); };
+const today = () => iso(new Date());
+const nowTime = () => new Date().toTimeString().slice(0, 5);
+const deDate = s => parseIso(s).toLocaleDateString('de-DE');
+const byName = (a, b) => a.name.localeCompare(b.name, 'de');
+
+/* ---------- Speicher ---------- */
+let db = load();
+
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY));
+    if (d && d.foods) return d;
+  } catch (e) { /* leer */ }
+  return { foods: [], dishes: [], days: {}, goals: [] };
+}
+
+function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(db));
+  } catch (e) {
+    alert('Speichern fehlgeschlagen (Speicher voll?). Bitte jetzt exportieren.');
+  }
+}
+
+/* ---------- UI-Zustand ---------- */
+let tab = 'today';
+let cur = today();          // gewählter Tag
+let picker = null;          // {kind:'food'|'dish', q, time}
+let editFood = null;        // Lebensmittel im Bearbeitungsmodus
+let draftDish = null;       // Gericht im Bearbeitungsmodus
+let statState = { preset: 30, from: null, to: null };
+
+/* ---------- Berechnungen ---------- */
+function foodById(id) { return db.foods.find(f => f.id === id); }
+
+function nutrFor(f, amount) {
+  const k = amount / (f.refAmount || 1);
+  const o = {};
+  NUT.forEach(n => o[n] = (f[n] || 0) * k);
+  return o;
+}
+
+function sumEntries(list) {
+  const t = { kcal: 0, protein: 0, carbs: 0, sugar: 0, fat: 0 };
+  list.forEach(e => NUT.forEach(k => t[k] += e[k] || 0));
+  return t;
+}
+
+// Gültiges Ziel für ein Datum: das jüngste Ziel mit from <= Datum
+function goalFor(date) {
+  let g = null;
+  for (const x of db.goals) if (x.from <= date && (!g || x.from > g.from)) g = x;
+  return g;
+}
+
+function dishTotals(d) {
+  const total = { kcal: 0, protein: 0, carbs: 0, sugar: 0, fat: 0 };
+  let missing = 0;
+  d.ingredients.forEach(i => {
+    const f = foodById(i.foodId);
+    if (!f) { missing++; return; }
+    const n = nutrFor(f, i.amount);
+    NUT.forEach(k => total[k] += n[k]);
+  });
+  const perPortion = {};
+  NUT.forEach(k => perPortion[k] = total[k] / (d.portions || 1));
+  return { total, perPortion, missing };
+}
+
+/* Tageseinträge sind Snapshots: Nährwerte und Zutaten werden beim Eintragen eingefroren */
+function makeFoodEntry(f, amount, time) {
+  return {
+    id: uid(), time, kind: 'food', name: f.name, amount, unit: f.unit,
+    ...nutrFor(f, amount),
+    parts: [{ name: f.name, amount, unit: f.unit }]
+  };
+}
+
+function makeDishEntry(d, eaten, time) {
+  const { total } = dishTotals(d);
+  const s = eaten / (d.portions || 1);
+  const e = {
+    id: uid(), time, kind: 'dish', name: d.name, amount: eaten,
+    unit: eaten === 1 ? 'Portion' : 'Portionen',
+    parts: d.ingredients.map(i => {
+      const f = foodById(i.foodId);
+      return { name: f ? f.name : '(gelöscht)', amount: i.amount * s, unit: f ? f.unit : '' };
+    })
+  };
+  NUT.forEach(k => e[k] = total[k] * s);
+  return e;
+}
+
+function addEntry(entry) {
+  (db.days[cur] ||= []).push(entry);
+  save();
+}
+
+function pickerTime() { return (picker && picker.time) || nowTime(); }
+
+/* ---------- Ansicht: Eintragen ---------- */
+function renderToday() {
+  const day = db.days[cur] || [];
+  const sorted = [...day].sort((a, b) => a.time.localeCompare(b.time));
+  const tot = sumEntries(day);
+  const goal = goalFor(cur);
+  const isToday = cur === today();
+
+  view.innerHTML = `
+  <section class="card">
+    <div class="datebar">
+      <button class="btn sm" data-act="prev">◀</button>
+      <input type="date" id="dateInput" value="${cur}">
+      <button class="btn sm" data-act="next">▶</button>
+    </div>
+    <div class="row between">
+      <span class="badge ${day.length ? 'ok' : 'off'}">${day.length ? 'erfasst' : 'nicht erfasst'}</span>
+      ${isToday ? '' : '<button class="btn sm ghost" data-act="today">heute</button>'}
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Fortschritt</h2>
+    ${goal
+      ? NUT.map(k => bar(k, tot[k], goal[k])).join('')
+      : '<p class="muted">Noch keine Ziele. Lege sie unter Verwalten an.</p>'}
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <button class="btn" data-act="pick" data-kind="food">+ Lebensmittel</button>
+      <button class="btn" data-act="pick" data-kind="dish">+ Gericht</button>
+    </div>
+    ${picker ? pickerHtml() : ''}
+  </section>
+
+  <section class="card">
+    <h2>Einträge</h2>
+    ${sorted.length ? sorted.map(entryHtml).join('') : '<p class="muted">Noch nichts eingetragen.</p>'}
+  </section>`;
+}
+
+function bar(k, val, goal) {
+  const unit = k === 'kcal' ? ' kcal' : ' g';
+  if (!goal) {
+    return `<div class="bar"><div class="bar-l"><span>${LABEL[k]}</span><span>${fmt(val)}${unit} · kein Ziel</span></div></div>`;
+  }
+  const pct = Math.round(val / goal * 100);
+  return `<div class="bar">
+    <div class="bar-l"><span>${LABEL[k]}</span><span>${fmt(val)} / ${fmt(goal)}${unit} · ${pct}%</span></div>
+    <div class="bar-t"><div class="bar-f${pct > 100 ? ' over' : ''}" style="width:${Math.min(pct, 100)}%"></div></div>
+  </div>`;
+}
+
+function pickerHtml() {
+  return `<div class="picker">
+    <div class="row between">
+      <b>${picker.kind === 'food' ? 'Lebensmittel' : 'Gericht'} hinzufügen</b>
+      <button class="btn sm ghost" data-act="closePick">✕</button>
+    </div>
+    <div class="row"><label class="grow">Uhrzeit<input type="time" id="entryTime" value="${pickerTime()}"></label></div>
+    <input type="search" id="pickQ" placeholder="suchen …" value="${esc(picker.q)}">
+    <div id="pickList">${pickList()}</div>
+  </div>`;
+}
+
+function pickList() {
+  const q = (picker.q || '').toLowerCase();
+  if (picker.kind === 'food') {
+    const list = db.foods.filter(f => f.name.toLowerCase().includes(q)).sort(byName);
+    if (!list.length) return '<p class="muted">Keine Lebensmittel. Lege sie unter Verwalten an.</p>';
+    return list.map(f => `<div class="item">
+      <div class="grow"><b>${esc(f.name)}</b><small>je ${fmt(f.refAmount, 2)} ${esc(f.unit)} · ${fmt(f.kcal)} kcal</small></div>
+      <input class="num" inputmode="decimal" id="amt-${f.id}" value="${f.refAmount}">
+      <button class="btn sm" data-act="addFoodEntry" data-id="${f.id}">+</button>
+    </div>`).join('');
+  }
+  const list = db.dishes.filter(d => d.name.toLowerCase().includes(q)).sort(byName);
+  if (!list.length) return '<p class="muted">Keine Gerichte. Lege sie unter Verwalten an.</p>';
+  return list.map(d => {
+    const p = dishTotals(d).perPortion;
+    return `<div class="item">
+      <div class="grow"><b>${esc(d.name)}</b><small>1 Portion · ${fmt(p.kcal)} kcal · E ${fmt(p.protein, 1)} · KH ${fmt(p.carbs, 1)}</small></div>
+      <button class="btn sm" data-act="addDishEntry" data-id="${d.id}">+ 1 Portion</button>
+    </div>`;
+  }).join('');
+}
+
+function entryHtml(e) {
+  return `<div class="item">
+    <div class="time">${esc(e.time)}</div>
+    <div class="grow"><b>${esc(e.name)}</b>
+      <small>${fmt(e.amount, 2)} ${esc(e.unit)} · ${fmt(e.kcal)} kcal · E ${fmt(e.protein, 1)} · KH ${fmt(e.carbs, 1)} · Zu ${fmt(e.sugar, 1)} · F ${fmt(e.fat, 1)}</small>
+    </div>
+    <button class="btn sm danger" data-act="delEntry" data-id="${e.id}">✕</button>
+  </div>`;
+}
+
+/* ---------- Ansicht: Verwalten ---------- */
+function renderManage() {
+  view.innerHTML = `
+  <section class="card">
+    <h2>Lebensmittel</h2>
+    ${foodForm()}
+    <input type="search" id="foodSearch" placeholder="Lebensmittel suchen …">
+    <div id="foodList">${foodList('')}</div>
+  </section>
+
+  <section class="card">
+    <h2>Gerichte</h2>
+    ${dishForm()}
+    <div id="dishList">${db.dishes.slice().sort(byName).map(dishRow).join('') || '<p class="muted">Noch keine Gerichte.</p>'}</div>
+  </section>
+
+  <section class="card">
+    <h2>Ziele</h2>
+    ${goalForm()}
+    ${goalsList()}
+  </section>
+
+  <section class="card">
+    <h2>Daten sichern</h2>
+    <p class="muted">Tracking und Lebensmittel-Datenbank haben jeweils eigenen Export und Import.</p>
+    <div class="row">
+      <button class="btn sm" data-act="exp" data-kind="tracking">Tracking exportieren</button>
+      <button class="btn sm ghost" data-act="imp" data-kind="tracking">Tracking importieren</button>
+    </div>
+    <div class="row">
+      <button class="btn sm" data-act="exp" data-kind="foods">Lebensmittel exportieren</button>
+      <button class="btn sm ghost" data-act="imp" data-kind="foods">Lebensmittel importieren</button>
+    </div>
+    <input type="file" id="impTracking" accept="application/json,.json" class="vh">
+    <input type="file" id="impFoods" accept="application/json,.json" class="vh">
+  </section>`;
+}
+
+function foodForm() {
+  const f = editFood || { name: '', refAmount: 100, unit: 'g', kcal: '', protein: '', carbs: '', sugar: '', fat: '' };
+  return `<form id="foodForm" class="form">
+    <div class="grid2">
+      <label class="span2">Name<input name="name" required value="${esc(f.name)}"></label>
+      <label>Bezugsmenge<input name="refAmount" inputmode="decimal" value="${f.refAmount}"></label>
+      <label>Einheit<input name="unit" value="${esc(f.unit)}" placeholder="g, ml, Stück …"></label>
+      <label>kcal<input name="kcal" inputmode="decimal" value="${f.kcal}"></label>
+      <label>Eiweiß (g)<input name="protein" inputmode="decimal" value="${f.protein}"></label>
+      <label>Kohlenhydrate (g)<input name="carbs" inputmode="decimal" value="${f.carbs}"></label>
+      <label>Zucker (g)<input name="sugar" inputmode="decimal" value="${f.sugar}"></label>
+      <label>Fett (g)<input name="fat" inputmode="decimal" value="${f.fat}"></label>
+    </div>
+    <p class="muted">Nährwerte beziehen sich auf die Bezugsmenge, z. B. 100 g oder 1 Stück.</p>
+    <div class="row">
+      <button class="btn" type="submit">${editFood ? 'Speichern' : 'Anlegen'}</button>
+      ${editFood ? '<button class="btn sm ghost" type="button" data-act="cancelFood">Abbrechen</button>' : ''}
+    </div>
+  </form>`;
+}
+
+function foodList(q) {
+  const s = q.toLowerCase();
+  const list = db.foods.filter(f => f.name.toLowerCase().includes(s)).sort(byName);
+  if (!list.length) return '<p class="muted">Keine Lebensmittel gefunden.</p>';
+  return list.map(f => `<div class="item">
+    <div class="grow"><b>${esc(f.name)}</b>
+      <small>je ${fmt(f.refAmount, 2)} ${esc(f.unit)} · ${fmt(f.kcal)} kcal · E ${fmt(f.protein, 1)} · KH ${fmt(f.carbs, 1)} · Zu ${fmt(f.sugar, 1)} · F ${fmt(f.fat, 1)}</small>
+    </div>
+    <button class="btn sm ghost" data-act="editFood" data-id="${f.id}">✎</button>
+    <button class="btn sm danger" data-act="delFood" data-id="${f.id}">✕</button>
+  </div>`).join('');
+}
+
+function dishRow(d) {
+  const t = dishTotals(d);
+  const p = t.perPortion;
+  return `<div class="item">
+    <div class="grow"><b>${esc(d.name)}</b>
+      <small>${fmt(d.portions, 2)} Portionen · pro Portion ${fmt(p.kcal)} kcal · E ${fmt(p.protein, 1)} · KH ${fmt(p.carbs, 1)} · Zu ${fmt(p.sugar, 1)} · F ${fmt(p.fat, 1)}${t.missing ? ' · ⚠ Zutat fehlt' : ''}</small>
+    </div>
+    <button class="btn sm ghost" data-act="editDish" data-id="${d.id}">✎</button>
+    <button class="btn sm danger" data-act="delDish" data-id="${d.id}">✕</button>
+  </div>`;
+}
+
+function dishForm() {
+  const d = draftDish || { name: '', portions: 1, ingredients: [] };
+  const t = dishTotals(d).perPortion;
+  const foods = db.foods.slice().sort(byName);
+  return `<form id="dishForm" class="form">
+    <div class="grid2">
+      <label class="span2">Name<input id="dName" required value="${esc(d.name)}" placeholder="z. B. Mozzarella-Salat"></label>
+      <label>Portionen<input id="dPortions" inputmode="decimal" value="${d.portions}"></label>
+    </div>
+    <div class="ing-add">
+      <select id="dFood">${foods.map(f => `<option value="${f.id}">${esc(f.name)} (${fmt(f.refAmount, 2)} ${esc(f.unit)})</option>`).join('')}</select>
+      <input id="dAmt" class="num" inputmode="decimal" placeholder="Menge">
+      <button class="btn sm" type="button" data-act="addIng">+ Zutat</button>
+    </div>
+    <ul class="ings">${d.ingredients.map((i, idx) => {
+      const f = foodById(i.foodId);
+      return `<li><span class="grow">${f ? esc(f.name) : '(gelöscht)'} · ${fmt(i.amount, 2)} ${f ? esc(f.unit) : ''}</span>
+        <button class="btn sm danger" type="button" data-act="rmIng" data-idx="${idx}">✕</button></li>`;
+    }).join('')}</ul>
+    <p class="muted">pro Portion: ${fmt(t.kcal)} kcal · E ${fmt(t.protein, 1)} · KH ${fmt(t.carbs, 1)} · Zu ${fmt(t.sugar, 1)} · F ${fmt(t.fat, 1)}</p>
+    <div class="row">
+      <button class="btn" type="submit">${draftDish ? 'Speichern' : 'Gericht anlegen'}</button>
+      ${draftDish ? '<button class="btn sm ghost" type="button" data-act="cancelDish">Abbrechen</button>' : ''}
+    </div>
+  </form>`;
+}
+
+function goalForm() {
+  return `<form id="goalForm" class="form">
+    <div class="grid2">
+      <label class="span2">Gültig ab<input type="date" name="from" value="${today()}" required></label>
+      <label>kcal<input name="kcal" inputmode="decimal"></label>
+      <label>Eiweiß (g)<input name="protein" inputmode="decimal"></label>
+      <label>Kohlenhydrate (g)<input name="carbs" inputmode="decimal"></label>
+      <label>Zucker (g)<input name="sugar" inputmode="decimal"></label>
+      <label>Fett (g)<input name="fat" inputmode="decimal"></label>
+    </div>
+    <p class="muted">Ein neues Ziel gilt ab dem gewählten Tag. Frühere Tage behalten ihr damaliges Ziel.</p>
+    <div class="row"><button class="btn" type="submit">Ziel speichern</button></div>
+  </form>`;
+}
+
+function goalsList() {
+  if (!db.goals.length) return '<p class="muted">Noch keine Ziele.</p>';
+  return db.goals.slice().sort((a, b) => b.from.localeCompare(a.from)).map(g => `<div class="item">
+    <div class="grow"><b>ab ${deDate(g.from)}</b>
+      <small>${fmt(g.kcal)} kcal · E ${fmt(g.protein)} g · KH ${fmt(g.carbs)} g · Zu ${fmt(g.sugar)} g · F ${fmt(g.fat)} g</small>
+    </div>
+    <button class="btn sm danger" data-act="delGoal" data-from="${g.from}">✕</button>
+  </div>`).join('');
+}
+
+/* Formulardaten der Gericht-Maske in den Entwurf übernehmen, bevor neu gerendert wird */
+function syncDish() {
+  if (!draftDish) draftDish = { id: uid(), name: '', portions: 1, ingredients: [] };
+  const n = document.getElementById('dName');
+  const p = document.getElementById('dPortions');
+  if (n) draftDish.name = n.value.trim();
+  if (p) draftDish.portions = num(p.value) || 1;
+}
+
+function saveFood(fd) {
+  const food = {
+    id: editFood ? editFood.id : uid(),
+    name: String(fd.get('name')).trim(),
+    refAmount: num(fd.get('refAmount')) || 1,
+    unit: String(fd.get('unit')).trim() || 'g',
+    kcal: num(fd.get('kcal')),
+    protein: num(fd.get('protein')),
+    carbs: num(fd.get('carbs')),
+    sugar: num(fd.get('sugar')),
+    fat: num(fd.get('fat'))
+  };
+  if (!food.name) return;
+  const i = db.foods.findIndex(f => f.id === food.id);
+  if (i >= 0) db.foods[i] = food; else db.foods.push(food);
+  editFood = null;
+  save();
+  render();
+}
+
+function saveDish() {
+  syncDish();
+  if (!draftDish.name) return;
+  const d = { id: draftDish.id, name: draftDish.name, portions: draftDish.portions, ingredients: draftDish.ingredients };
+  const i = db.dishes.findIndex(x => x.id === d.id);
+  if (i >= 0) db.dishes[i] = d; else db.dishes.push(d);
+  draftDish = null;
+  save();
+  render();
+}
+
+function saveGoal(fd) {
+  const from = String(fd.get('from') || '');
+  if (!from) return;
+  const g = {
+    from,
+    kcal: num(fd.get('kcal')),
+    protein: num(fd.get('protein')),
+    carbs: num(fd.get('carbs')),
+    sugar: num(fd.get('sugar')),
+    fat: num(fd.get('fat'))
+  };
+  db.goals = db.goals.filter(x => x.from !== from);
+  db.goals.push(g);
+  save();
+  render();
+}
+
+/* ---------- Ansicht: Statistik ---------- */
+function renderStats() {
+  const t = today();
+  let from, to;
+  if (statState.preset === 'custom') {
+    from = statState.from || addDays(t, -29);
+    to = statState.to || t;
+  } else {
+    to = t;
+    from = addDays(t, -(statState.preset - 1));
+  }
+  if (from > to) [from, to] = [to, from];
+
+  const days = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
+
+  const sum = { kcal: 0, protein: 0, carbs: 0, sugar: 0, fat: 0 };
+  const counts = new Map();
+  let erf = 0, goalDays = 0, pctSum = 0, hit = 0, maxV = 1;
+
+  const bars = days.map(d => {
+    const list = db.days[d] || [];
+    const g = goalFor(d);
+    const tt = sumEntries(list);
+    maxV = Math.max(maxV, tt.kcal, g?.kcal || 0);
+    if (list.length) {
+      erf++;
+      NUT.forEach(k => sum[k] += tt[k]);
+      if (g?.kcal) {
+        const p = tt.kcal / g.kcal * 100;
+        goalDays++;
+        pctSum += p;
+        if (Math.abs(p - 100) <= 10) hit++;
+      }
+      list.forEach(en => (en.parts || []).forEach(p => {
+        const key = p.name + '|' + p.unit;
+        const c = counts.get(key) || { name: p.name, unit: p.unit, n: 0, amount: 0 };
+        c.n++;
+        c.amount += p.amount || 0;
+        counts.set(key, c);
+      }));
+    }
+    return { d, kc: tt.kcal, has: list.length > 0 };
+  });
+
+  const top = [...counts.values()].sort((a, b) => b.n - a.n || b.amount - a.amount).slice(0, 5);
+  const avg = k => erf ? sum[k] / erf : 0;
+
+  const presets = [[7, '7 Tage'], [30, '30 Tage'], [90, '3 Monate'], [365, '1 Jahr'], ['custom', 'Eigen']];
+  const seg = presets.map(([v, l]) =>
+    `<button class="btn sm${statState.preset === v ? ' on' : ''}" data-act="preset" data-v="${v}">${l}</button>`).join('');
+
+  view.innerHTML = `
+  <section class="card">
+    <h2>Zeitraum</h2>
+    <div class="segs">${seg}</div>
+    ${statState.preset === 'custom' ? `<div class="grid2" style="margin-top:10px">
+      <label>Von<input type="date" id="statFrom" value="${from}"></label>
+      <label>Bis<input type="date" id="statTo" value="${to}"></label></div>` : ''}
+    <p class="muted">${deDate(from)} – ${deDate(to)} · erfasst: ${erf} von ${days.length} Tagen</p>
+  </section>
+
+  ${erf ? `
+  <section class="card">
+    <h2>Ø pro erfasstem Tag</h2>
+    <div class="stats">
+      <div class="stat"><b>${fmt(avg('kcal'))}</b><span>kcal</span></div>
+      <div class="stat"><b>${fmt(avg('protein'))} g</b><span>Eiweiß</span></div>
+      <div class="stat"><b>${fmt(avg('carbs'))} g</b><span>Kohlenhydrate</span></div>
+      <div class="stat"><b>${fmt(avg('sugar'), 1)} g</b><span>Zucker</span></div>
+      <div class="stat"><b>${fmt(avg('fat'))} g</b><span>Fett</span></div>
+    </div>
+    ${goalDays
+      ? `<p class="muted">Ø ${fmt(pctSum / goalDays)} % des Kalorienziels · innerhalb ±10 % an ${hit} von ${goalDays} Tagen</p>`
+      : '<p class="muted">Keine Ziele im Zeitraum.</p>'}
+  </section>
+
+  <section class="card">
+    <h2>Kalorien pro Tag</h2>
+    <div class="chart">${bars.map(b => b.has
+      ? `<div title="${deDate(b.d)}: ${fmt(b.kc)} kcal" style="height:${Math.max(2, b.kc / maxV * 140)}px"></div>`
+      : `<div class="none" title="${deDate(b.d)}: nicht erfasst"></div>`).join('')}</div>
+    <div class="chart-x"><span>${deDate(from)}</span><span>${deDate(to)}</span></div>
+  </section>
+
+  <section class="card">
+    <h2>Top 5 Lebensmittel</h2>
+    ${top.length
+      ? top.map((c, i) => `<div class="item">
+          <span class="rank">${i + 1}.</span>
+          <div class="grow"><b>${esc(c.name)}</b><small>${c.n}× erfasst · insgesamt ${fmt(c.amount, 1)} ${esc(c.unit)}</small></div>
+        </div>`).join('')
+      : '<p class="muted">Keine Einträge.</p>'}
+  </section>`
+  : '<section class="card"><p class="muted">Im gewählten Zeitraum wurde nichts erfasst.</p></section>'}`;
+}
+
+/* ---------- Export / Import ---------- */
+function download(name, obj) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportFile(kind) {
+  const stamp = new Date().toISOString();
+  if (kind === 'tracking') {
+    download(`makri-tracking-${today()}.json`, { type: 'makri-tracking', version: 1, exported: stamp, days: db.days, goals: db.goals });
+  } else {
+    download(`makri-lebensmittel-${today()}.json`, { type: 'makri-foods', version: 1, exported: stamp, foods: db.foods, dishes: db.dishes });
+  }
+}
+
+function upsert(list, items) {
+  items.forEach(it => {
+    const i = list.findIndex(x => x.id === it.id);
+    if (i >= 0) list[i] = it; else list.push(it);
+  });
+}
+
+async function importFile(input, kind) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  let data;
+  try { data = JSON.parse(await file.text()); }
+  catch (e) { alert('Die Datei ist kein gültiges JSON.'); return; }
+
+  if (kind === 'tracking') {
+    if (data.type !== 'makri-tracking') { alert('Das ist keine Makri-Tracking-Datei.'); return; }
+    let n = 0;
+    for (const [day, entries] of Object.entries(data.days || {})) {
+      const existing = db.days[day] || [];
+      upsert(existing, entries);
+      db.days[day] = existing;
+      n += entries.length;
+    }
+    (data.goals || []).forEach(g => {
+      db.goals = db.goals.filter(x => x.from !== g.from);
+      db.goals.push(g);
+      n++;
+    });
+    save();
+    alert(`${n} Einträge und Ziele importiert.`);
+  } else {
+    if (data.type !== 'makri-foods') { alert('Das ist keine Makri-Lebensmittel-Datei.'); return; }
+    upsert(db.foods, data.foods || []);
+    upsert(db.dishes, data.dishes || []);
+    save();
+    alert(`${(data.foods || []).length} Lebensmittel und ${(data.dishes || []).length} Gerichte importiert.`);
+  }
+  render();
+}
+
+/* ---------- Steuerung ---------- */
+function render() {
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  if (tab === 'today') renderToday();
+  else if (tab === 'manage') renderManage();
+  else renderStats();
+}
+
+document.querySelector('.tabs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-tab]');
+  if (!b) return;
+  tab = b.dataset.tab;
+  picker = null;
+  render();
+  window.scrollTo(0, 0);
+});
+
+view.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const { act, id, kind, idx, v, from } = b.dataset;
+
+  switch (act) {
+    case 'prev': cur = addDays(cur, -1); break;
+    case 'next': cur = addDays(cur, 1); break;
+    case 'today': cur = today(); break;
+    case 'pick': picker = { kind, q: '', time: nowTime() }; break;
+    case 'closePick': picker = null; break;
+    case 'addFoodEntry': {
+      const f = foodById(id);
+      if (!f) break;
+      const amt = num($('#amt-' + id)?.value) || f.refAmount;
+      addEntry(makeFoodEntry(f, amt, pickerTime()));
+      break;
+    }
+    case 'addDishEntry': {
+      const d = db.dishes.find(x => x.id === id);
+      if (!d) break;
+      addEntry(makeDishEntry(d, 1, pickerTime()));
+      break;
+    }
+    case 'delEntry':
+      if (confirm('Eintrag löschen?')) {
+        const list = (db.days[cur] || []).filter(x => x.id !== id);
+        if (list.length) db.days[cur] = list; else delete db.days[cur];
+        save();
+      }
+      break;
+
+    case 'preset': statState.preset = v === 'custom' ? 'custom' : Number(v); break;
+
+    case 'editFood': editFood = db.foods.find(f => f.id === id) || null; break;
+    case 'cancelFood': editFood = null; break;
+    case 'delFood': {
+      const f = foodById(id);
+      if (f && confirm(`„${f.name}“ löschen? Gerichte mit dieser Zutat werden unvollständig.`)) {
+        db.foods = db.foods.filter(x => x.id !== id);
+        save();
+      }
+      break;
+    }
+
+    case 'editDish': {
+      const d = db.dishes.find(x => x.id === id);
+      if (d) draftDish = JSON.parse(JSON.stringify(d));
+      break;
+    }
+    case 'cancelDish': draftDish = null; break;
+    case 'delDish':
+      if (confirm('Gericht löschen?')) {
+        db.dishes = db.dishes.filter(x => x.id !== id);
+        save();
+      }
+      break;
+    case 'addIng': {
+      syncDish();
+      const fid = $('#dFood')?.value;
+      const amt = num($('#dAmt')?.value);
+      if (!fid || !amt) break;
+      draftDish.ingredients.push({ foodId: fid, amount: amt });
+      break;
+    }
+    case 'rmIng':
+      syncDish();
+      draftDish.ingredients.splice(Number(idx), 1);
+      break;
+
+    case 'delGoal':
+      if (confirm('Ziel löschen?')) {
+        db.goals = db.goals.filter(g => g.from !== from);
+        save();
+      }
+      break;
+
+    case 'exp': exportFile(kind); return;
+    case 'imp': $(kind === 'tracking' ? '#impTracking' : '#impFoods').click(); return;
+    default: return;
+  }
+  render();
+});
+
+view.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'pickQ' && picker) {
+    picker.q = t.value;
+    $('#pickList').innerHTML = pickList();
+  }
+  if (t.id === 'foodSearch') $('#foodList').innerHTML = foodList(t.value);
+});
+
+view.addEventListener('change', e => {
+  const t = e.target;
+  switch (t.id) {
+    case 'dateInput': if (t.value) cur = t.value; break;
+    case 'entryTime': if (picker) picker.time = t.value; return;
+    case 'statFrom': statState.from = t.value; break;
+    case 'statTo': statState.to = t.value; break;
+    case 'impTracking': importFile(t, 'tracking'); return;
+    case 'impFoods': importFile(t, 'foods'); return;
+    default: return;
+  }
+  render();
+});
+
+view.addEventListener('submit', e => {
+  e.preventDefault();
+  const f = e.target;
+  if (f.id === 'foodForm') saveFood(new FormData(f));
+  else if (f.id === 'dishForm') saveDish();
+  else if (f.id === 'goalForm') saveGoal(new FormData(f));
+});
+
+render();
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
