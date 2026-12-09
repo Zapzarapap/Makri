@@ -4,8 +4,7 @@
 const KEY = 'makri.v1';
 const NUT = ['kcal', 'protein', 'carbs', 'sugar', 'fat'];
 const LABEL = { kcal: 'Kalorien', protein: 'Eiweiß', carbs: 'Kohlenhydrate', sugar: 'Zucker', fat: 'Fett' };
-const UNIT_SUGGESTIONS = ['g', 'ml', 'Stück', 'EL', 'TL', 'Scheibe', 'Portion', 'Becher', 'Packung'];
-
+const UNIT_LIST = ['g', 'ml', 'Stück', 'EL', 'TL'];
 
 const $ = s => document.querySelector(s);
 const view = $('#view');
@@ -21,6 +20,8 @@ const today = () => iso(new Date());
 const nowTime = () => new Date().toTimeString().slice(0, 5);
 const deDate = s => parseIso(s).toLocaleDateString('de-DE');
 const byName = (a, b) => a.name.localeCompare(b.name, 'de');
+// Importierte Datensätze brauchen eine Id und einen Namen
+const valid = x => x && typeof x.id === 'string' && typeof x.name === 'string';
 
 /* ---------- Speicher ---------- */
 let db = load();
@@ -44,9 +45,11 @@ function save() {
 /* ---------- UI-Zustand ---------- */
 let tab = 'today';
 let cur = today();            // gewählter Tag
-let picker = null;            // {kind:'food'|'dish', q, time}
+let picker = null;            // {kind:'food'|'dish', q}
+let entryEdit = null;         // ID des Eintrags im Bearbeitungsmodus
 let manageSec = 'food';       // food | dish | goal | data
 let editFood = null;          // Lebensmittel im Bearbeitungsmodus
+let unitFix = null;           // {food, rows}: Gerichte, die nach einer Einheitenänderung angepasst werden müssen
 let draftDish = null;         // Gericht im Bearbeitungsmodus
 let ingQuery = '';            // Suchbegriff für Zutaten im Gericht
 let statState = { preset: 30, from: null, to: null };
@@ -77,10 +80,25 @@ function nutrFor(f, amount, unit) {
   return o;
 }
 
+// Gewicht in g (bzw. ml, wird wie g gezählt), sofern bekannt
+function gramsFor(f, amount, unit) {
+  if (!f) return null;
+  if (unit === 'g' || unit === 'ml') return amount;
+  if (f.weight && unit === f.unit) return amount * f.weight;
+  if (f.weight && unit === f.weightUnit) return amount;
+  return null;
+}
+
 function foodById(id) { return db.foods.find(f => f.id === id); }
 
+// Einheiten-Auswahl für ein Lebensmittel; eine bereits gespeicherte Einheit bleibt sichtbar
 function unitOptionsHtml(f, selected) {
   return unitsFor(f).map(u => `<option value="${esc(u)}"${u === selected ? ' selected' : ''}>${esc(u)}</option>`).join('');
+}
+
+function unitSelectOptions(current) {
+  const list = current && !UNIT_LIST.includes(current) ? [...UNIT_LIST, current] : UNIT_LIST;
+  return list.map(u => `<option value="${esc(u)}"${u === current ? ' selected' : ''}>${esc(u)}</option>`).join('');
 }
 
 function foodInfo(f) {
@@ -119,9 +137,9 @@ function dishTotals(d) {
 /* Tageseinträge sind Snapshots: Nährwerte und Zutaten werden beim Eintragen eingefroren */
 function makeFoodEntry(f, amount, unit, time) {
   return {
-    id: uid(), time, kind: 'food', name: f.name, amount, unit,
+    id: uid(), time, kind: 'food', foodId: f.id, name: f.name, amount, unit,
     ...nutrFor(f, amount, unit),
-    parts: [{ name: f.name, amount, unit }]
+    parts: [{ name: f.name, amount, unit, foodId: f.id, grams: gramsFor(f, amount, unit) }]
   };
 }
 
@@ -133,7 +151,11 @@ function makeDishEntry(d, eaten, time) {
     unit: eaten === 1 ? 'Portion' : 'Portionen',
     parts: d.ingredients.map(i => {
       const f = foodById(i.foodId);
-      return { name: f ? f.name : '(gelöscht)', amount: i.amount * s, unit: i.unit };
+      const g = gramsFor(f, i.amount, i.unit);
+      return {
+        name: f ? f.name : '(gelöscht)', amount: i.amount * s, unit: i.unit,
+        foodId: i.foodId, grams: g == null ? null : g * s
+      };
     })
   };
   NUT.forEach(k => e[k] = total[k] * s);
@@ -145,7 +167,62 @@ function addEntry(entry) {
   save();
 }
 
-// Uhrzeit wird automatisch beim Hinzufügen gesetzt
+/* Einträge bearbeiten. Nährwerte werden über das Verhältnis zur bisherigen Menge umgerechnet,
+   bei Lebensmitteln über die Umrechnung der Einheit. */
+function saveEntryEdit(form) {
+  const list = db.days[cur] || [];
+  const e = list.find(x => x.id === form.dataset.id);
+  if (!e) return;
+  const fd = new FormData(form);
+  const time = String(fd.get('time') || e.time);
+  const newAmt = num(fd.get('amount'));
+  if (!newAmt) { alert('Die Menge muss größer als 0 sein.'); return; }
+
+  const f = e.kind === 'food' && e.foodId ? foodById(e.foodId) : null;
+  let newUnit = e.unit;
+  if (e.kind === 'food' && f) {
+    const wanted = String(fd.get('unit') || e.unit);
+    if (unitsFor(f).includes(wanted)) newUnit = wanted;
+  }
+
+  let ratio;
+  if (f) {
+    ratio = factorFor(f, newAmt, newUnit) / factorFor(f, e.amount, e.unit);
+  } else {
+    ratio = newAmt / e.amount;
+  }
+  NUT.forEach(k => e[k] = (e[k] || 0) * ratio);
+
+  if (f) {
+    e.parts = [{ name: f.name, amount: newAmt, unit: newUnit, foodId: f.id, grams: gramsFor(f, newAmt, newUnit) }];
+  } else {
+    const r2 = newAmt / e.amount;
+    e.parts = (e.parts || []).map(p => ({ ...p, amount: (p.amount || 0) * r2, grams: p.grams == null ? null : p.grams * r2 }));
+  }
+  e.amount = newAmt;
+  e.unit = newUnit;
+  e.time = time;
+  entryEdit = null;
+  save();
+}
+
+// Lebensmittel, deren Einheit sich geändert hat, und die Gerichte, die sie nutzen
+function conflictsFor(food) {
+  const allowed = unitsFor(food);
+  const out = [];
+  db.dishes.forEach(d => d.ingredients.forEach((i, idx) => {
+    if (i.foodId === food.id && !allowed.includes(i.unit)) {
+      out.push({ dishId: d.id, dishName: d.name, idx, amount: i.amount, unit: i.unit });
+    }
+  }));
+  return out;
+}
+
+function upsertFood(food) {
+  const i = db.foods.findIndex(f => f.id === food.id);
+  if (i >= 0) db.foods[i] = food; else db.foods.push(food);
+}
+
 function pickerTime() { return nowTime(); }
 
 /* ---------- Ansicht: Eintragen ---------- */
@@ -186,7 +263,7 @@ function renderToday() {
 
   <section class="card">
     <h2>Einträge</h2>
-    ${sorted.length ? sorted.map(entryHtml).join('') : '<p class="muted">Noch nichts eingetragen.</p>'}
+    ${sorted.length ? sorted.map(e => e.id === entryEdit ? entryEditHtml(e) : entryHtml(e)).join('') : '<p class="muted">Noch nichts eingetragen.</p>'}
   </section>`;
 }
 
@@ -242,8 +319,25 @@ function entryHtml(e) {
     <div class="grow"><b>${esc(e.name)}</b>
       <small>${fmt(e.amount, 2)} ${esc(e.unit)} · ${fmt(e.kcal)} kcal · E ${fmt(e.protein, 1)} · KH ${fmt(e.carbs, 1)} · Zucker ${fmt(e.sugar, 1)} · F ${fmt(e.fat, 1)}</small>
     </div>
+    <button class="btn sm" data-act="editEntry" data-id="${esc(e.id)}">Bearbeiten</button>
     <button class="btn sm danger" data-act="delEntry" data-id="${esc(e.id)}" aria-label="Eintrag löschen">✕</button>
   </div>`;
+}
+
+function entryEditHtml(e) {
+  const f = e.kind === 'food' && e.foodId ? foodById(e.foodId) : null;
+  const unitHtml = f ? unitOptionsHtml(f, e.unit) : `<option>${esc(e.unit)}</option>`;
+  return `<form class="entry-edit" id="entryEditForm" data-id="${esc(e.id)}">
+    <div class="row">
+      <label>Uhrzeit<input type="time" name="time" value="${esc(e.time)}"></label>
+      <label>Menge<input name="amount" class="num" inputmode="decimal" value="${esc(e.amount)}"></label>
+      <label>Einheit<select name="unit" class="unit"${f ? '' : ' disabled'}>${unitHtml}</select></label>
+    </div>
+    <div class="row">
+      <button class="btn primary grow" type="submit">Speichern</button>
+      <button class="btn ghost" type="button" data-act="cancelEntry">Abbrechen</button>
+    </div>
+  </form>`;
 }
 
 /* ---------- Ansicht: Verwalten ---------- */
@@ -263,6 +357,7 @@ function renderManage() {
 
 function foodSection() {
   return `
+  ${unitFix ? fixPanelHtml() : ''}
   <section class="card">
     <h2>${editFood ? 'Lebensmittel bearbeiten' : 'Neues Lebensmittel'}</h2>
     ${foodForm()}
@@ -271,6 +366,24 @@ function foodSection() {
     <h2>Alle Lebensmittel</h2>
     <input type="search" id="foodSearch" placeholder="suchen …">
     <div id="foodList">${foodList('')}</div>
+  </section>`;
+}
+
+// Hinweis, wenn eine Einheitenänderung Gerichte betrifft
+function fixPanelHtml() {
+  const { food, rows } = unitFix;
+  return `<section class="card warn">
+    <h2>Gerichte anpassen</h2>
+    <p class="muted">Für „${esc(food.name)}“ gibt es die bisherige Einheit nicht mehr. Wähle für jede betroffene Zutat eine passende Einheit und Menge.</p>
+    ${rows.map((r, n) => `<div class="item">
+      <div class="grow"><b>${esc(r.dishName)}</b><small>${esc(food.name)} · bisher ${fmt(r.amount, 2)} ${esc(r.unit)}</small></div>
+      <input class="num" inputmode="decimal" id="fix-amt-${n}" value="${esc(r.amount)}">
+      <select class="unit" id="fix-unit-${n}">${unitOptionsHtml(food, food.unit)}</select>
+    </div>`).join('')}
+    <div class="row">
+      <button class="btn primary grow" data-act="applyFix">Übernehmen und speichern</button>
+      <button class="btn ghost" data-act="cancelFix">Abbrechen</button>
+    </div>
   </section>`;
 }
 
@@ -360,20 +473,6 @@ function foodForm() {
       ${editFood ? '<button class="btn ghost" type="button" data-act="cancelFood">Abbrechen</button>' : ''}
     </div>
   </form>`;
-}
-
-// Auswahl für die Einheit. Ein bereits gespeicherter Wert bleibt beim Bearbeiten erhalten.
-function unitSelectOptions(current) {
-  const list = current && !UNIT_SUGGESTIONS.includes(current) ? [...UNIT_SUGGESTIONS, current] : UNIT_SUGGESTIONS;
-  return list.map(u => `<option value="${esc(u)}"${u === current ? ' selected' : ''}>${esc(u)}</option>`).join('');
-}
-
-// Gewichtsfeld nur bei Einheiten zeigen, die kein eigenes Gewicht haben (Stück, EL, …)
-function syncUnitUI() {
-  const sel = $('#foodUnit');
-  if (!sel) return;
-  const u = sel.value;
-  $('#weightBox').hidden = u === 'g' || u === 'ml';
 }
 
 function foodList(q) {
@@ -496,11 +595,38 @@ function saveFood(fd) {
     food.weightUnit = fd.get('weightUnit') === 'ml' ? 'ml' : 'g';
   }
   if (!food.name) return;
-  const i = db.foods.findIndex(f => f.id === food.id);
-  if (i >= 0) db.foods[i] = food; else db.foods.push(food);
+
+  // Ändert sich die Einheit so, dass Gerichte nicht mehr passen, erst anpassen lassen
+  const conflicts = editFood ? conflictsFor(food) : [];
+  if (conflicts.length) {
+    unitFix = { food, rows: conflicts };
+    render();
+    return;
+  }
+  upsertFood(food);
   editFood = null;
   save();
   render();
+}
+
+function applyFix() {
+  if (!unitFix) return;
+  const { food, rows } = unitFix;
+  const updates = [];
+  for (let n = 0; n < rows.length; n++) {
+    const amt = num($('#fix-amt-' + n)?.value);
+    const unit = $('#fix-unit-' + n)?.value;
+    if (!amt || !unit) { alert('Bitte für jede Zutat eine Menge über 0 eingeben.'); return; }
+    updates.push({ r: rows[n], amt, unit });
+  }
+  updates.forEach(({ r, amt, unit }) => {
+    const d = db.dishes.find(x => x.id === r.dishId);
+    if (d) d.ingredients[r.idx] = { foodId: food.id, amount: amt, unit };
+  });
+  upsertFood(food);
+  unitFix = null;
+  editFood = null;
+  save();
 }
 
 function saveDish() {
@@ -554,6 +680,7 @@ function renderStats() {
   for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
 
   const sum = { kcal: 0, protein: 0, carbs: 0, sugar: 0, fat: 0 };
+  // Zusammenführung nach Lebensmittel-ID (Name als Rückfall für ältere Einträge)
   const counts = new Map();
   let erf = 0, goalDays = 0, pctSum = 0, hit = 0, maxV = 1;
 
@@ -572,17 +699,22 @@ function renderStats() {
         if (Math.abs(p - 100) <= 10) hit++;
       }
       list.forEach(en => (en.parts || []).forEach(p => {
-        const key = p.name + '|' + p.unit;
-        const c = counts.get(key) || { name: p.name, unit: p.unit, n: 0, amount: 0 };
+        const key = p.foodId || ('name:' + p.name);
+        const c = counts.get(key) || { name: p.name, n: 0, grams: 0, units: new Map() };
         c.n++;
-        c.amount += p.amount || 0;
+        if (p.grams != null) {
+          c.grams += p.grams;
+        } else {
+          const u = p.unit || '';
+          c.units.set(u, (c.units.get(u) || 0) + (p.amount || 0));
+        }
         counts.set(key, c);
       }));
     }
     return { d, kc: tt.kcal, has: list.length > 0 };
   });
 
-  const top = [...counts.values()].sort((a, b) => b.n - a.n || b.amount - a.amount).slice(0, 5);
+  const top = [...counts.values()].sort((a, b) => b.n - a.n || b.grams - a.grams).slice(0, 5);
   const avg = k => erf ? sum[k] / erf : 0;
 
   const presets = [[7, '7 Tage'], [30, '30 Tage'], [90, '3 Monate'], [365, '1 Jahr'], ['custom', 'Eigen']];
@@ -625,10 +757,15 @@ function renderStats() {
   <section class="card">
     <h2>Top 5 Lebensmittel</h2>
     ${top.length
-      ? top.map((c, i) => `<div class="item">
-          <span class="rank">${i + 1}.</span>
-          <div class="grow"><b>${esc(c.name)}</b><small>${c.n}× erfasst · insgesamt ${fmt(c.amount, 1)} ${esc(c.unit)}</small></div>
-        </div>`).join('')
+      ? top.map((c, i) => {
+          const parts = [];
+          if (c.grams > 0) parts.push(`≈ ${fmt(c.grams)} g`);
+          [...c.units].forEach(([u, a]) => parts.push(`${fmt(a, 1)} ${esc(u)}`));
+          return `<div class="item">
+            <span class="rank">${i + 1}.</span>
+            <div class="grow"><b>${esc(c.name)}</b><small>${c.n}× erfasst · insgesamt ${parts.join(' + ') || '–'}</small></div>
+          </div>`;
+        }).join('')
       : '<p class="muted">Keine Einträge.</p>'}
   </section>`
   : '<section class="card"><p class="muted">Im gewählten Zeitraum wurde nichts erfasst.</p></section>'}`;
@@ -656,9 +793,6 @@ function exportFile(kind) {
   }
 }
 
-// Importierte Datensätze brauchen eine Id und einen Namen
-const valid = x => x && typeof x.id === 'string' && typeof x.name === 'string';
-
 function upsert(list, items) {
   items.forEach(it => {
     const i = list.findIndex(x => x.id === it.id);
@@ -679,11 +813,12 @@ async function importFile(input, kind) {
     let n = 0;
     for (const [day, entries] of Object.entries(data.days || {})) {
       const existing = db.days[day] || [];
-      upsert(existing, entries);
+      upsert(existing, entries.filter(valid));
       db.days[day] = existing;
       n += entries.length;
     }
     (data.goals || []).forEach(g => {
+      if (!g || typeof g.from !== 'string') return;
       db.goals = db.goals.filter(x => x.from !== g.from);
       db.goals.push(g);
       n++;
@@ -713,6 +848,7 @@ document.querySelector('.tabs').addEventListener('click', e => {
   if (!b) return;
   tab = b.dataset.tab;
   picker = null;
+  entryEdit = null;
   render();
   window.scrollTo(0, 0);
 });
@@ -723,9 +859,9 @@ view.addEventListener('click', e => {
   const { act, id, kind, idx, v, from } = b.dataset;
 
   switch (act) {
-    case 'prev': cur = addDays(cur, -1); break;
-    case 'next': cur = addDays(cur, 1); break;
-    case 'today': cur = today(); break;
+    case 'prev': cur = addDays(cur, -1); entryEdit = null; break;
+    case 'next': cur = addDays(cur, 1); entryEdit = null; break;
+    case 'today': cur = today(); entryEdit = null; break;
     case 'pick': picker = { kind, q: '' }; break;
     case 'closePick': picker = null; break;
 
@@ -743,6 +879,8 @@ view.addEventListener('click', e => {
       addEntry(makeDishEntry(d, 1, pickerTime()));
       break;
     }
+    case 'editEntry': entryEdit = id; break;
+    case 'cancelEntry': entryEdit = null; break;
     case 'delEntry':
       if (confirm('Eintrag löschen?')) {
         const list = (db.days[cur] || []).filter(x => x.id !== id);
@@ -753,10 +891,12 @@ view.addEventListener('click', e => {
 
     case 'preset': statState.preset = v === 'custom' ? 'custom' : Number(v); break;
 
-    case 'sec': manageSec = v; editFood = null; draftDish = null; ingQuery = ''; break;
+    case 'sec': manageSec = v; editFood = null; unitFix = null; draftDish = null; ingQuery = ''; break;
 
-    case 'editFood': editFood = db.foods.find(f => f.id === id) || null; break;
-    case 'cancelFood': editFood = null; break;
+    case 'editFood': editFood = db.foods.find(f => f.id === id) || null; unitFix = null; break;
+    case 'cancelFood': editFood = null; unitFix = null; break;
+    case 'applyFix': applyFix(); break;
+    case 'cancelFix': unitFix = null; break;
     case 'delFood': {
       const f = foodById(id);
       if (f && confirm(`„${f.name}“ löschen? Gerichte mit dieser Zutat werden unvollständig.`)) {
@@ -824,7 +964,7 @@ view.addEventListener('input', e => {
 view.addEventListener('change', e => {
   const t = e.target;
   switch (t.id) {
-    case 'dateInput': if (t.value) cur = t.value; break;
+    case 'dateInput': if (t.value) cur = t.value; entryEdit = null; break;
     case 'statFrom': statState.from = t.value; break;
     case 'statTo': statState.to = t.value; break;
     case 'foodUnit': syncUnitUI(); return;
@@ -835,12 +975,20 @@ view.addEventListener('change', e => {
   render();
 });
 
+// Gewichtsfeld nur bei Einheiten zeigen, die kein eigenes Gewicht haben (Stück, EL, …)
+function syncUnitUI() {
+  const sel = $('#foodUnit');
+  if (!sel) return;
+  $('#weightBox').hidden = sel.value === 'g' || sel.value === 'ml';
+}
+
 view.addEventListener('submit', e => {
   e.preventDefault();
   const f = e.target;
   if (f.id === 'foodForm') saveFood(new FormData(f));
   else if (f.id === 'dishForm') saveDish();
   else if (f.id === 'goalForm') saveGoal(new FormData(f));
+  else if (f.id === 'entryEditForm') { saveEntryEdit(f); render(); }
 });
 
 render();
