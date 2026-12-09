@@ -1,5 +1,5 @@
-const CACHE = 'makri-v1';
-const ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.json'];
+const CACHE = 'makri-v2';
+const ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './fonts/jersey-25.woff2', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));

@@ -1,9 +1,0 @@
-{
-  "name": "Makri",
-  "short_name": "Makri",
-  "start_url": "./",
-  "scope": "./",
-  "display": "standalone",
-  "background_color": "#161827",
-  "theme_color": "#161827"
-}
