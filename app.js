@@ -329,9 +329,9 @@ function foodForm() {
       <span class="lab">Bezugsmenge</span>
       <div class="row">
         <input name="refAmount" class="num" inputmode="decimal" value="${f.refAmount}" aria-label="Menge">
-        <input name="unit" list="unitList" class="unit" value="${esc(f.unit)}" aria-label="Einheit" placeholder="g, ml, Stück, EL …">
-        <datalist id="unitList">${UNIT_SUGGESTIONS.map(u => `<option value="${u}">`).join('')}</datalist>
+        <select id="foodUnit" name="unit" class="unit" aria-label="Einheit">${unitSelectOptions(f.unit)}</select>
       </div>
+      <input id="unitCustom" name="unitCustom" class="custom-unit" placeholder="eigene Einheit, z. B. Löffel" value="${UNIT_SUGGESTIONS.includes(f.unit) ? '' : esc(f.unit)}" ${UNIT_SUGGESTIONS.includes(f.unit) ? 'hidden' : ''}>
       <p class="hint">Die Nährwerte unten gelten für diese Menge, z. B. 100 g oder 1 Stück.</p>
     </div>
 
@@ -360,6 +360,24 @@ function foodForm() {
       ${editFood ? '<button class="btn ghost" type="button" data-act="cancelFood">Abbrechen</button>' : ''}
     </div>
   </form>`;
+}
+
+// Auswahl für die Einheit; "andere" öffnet ein Textfeld für eigene Einheiten
+function unitSelectOptions(current) {
+  const list = [...UNIT_SUGGESTIONS, 'andere'];
+  const sel = UNIT_SUGGESTIONS.includes(current) ? current : 'andere';
+  return list.map(u => `<option value="${esc(u)}"${u === sel ? ' selected' : ''}>${esc(u)}</option>`).join('');
+}
+
+// Eigenes Textfeld und Gewichtsfeld passend zur gewählten Einheit ein- oder ausblenden
+function syncUnitUI() {
+  const sel = $('#foodForm select[name=unit]');
+  const custom = $('#unitCustom');
+  if (!sel || !custom) return;
+  const other = sel.value === 'andere';
+  custom.hidden = !other;
+  const u = (other ? custom.value : sel.value).trim();
+  $('#weightBox').hidden = !u || u === 'g' || u === 'ml';
 }
 
 function foodList(q) {
@@ -463,7 +481,8 @@ function syncDish() {
 }
 
 function saveFood(fd) {
-  const unit = String(fd.get('unit') || '').trim() || 'g';
+  const sel = String(fd.get('unit') || 'g');
+  const unit = (sel === 'andere' ? String(fd.get('unitCustom') || '') : sel).trim() || 'g';
   const isMass = unit === 'g' || unit === 'ml';
   const weight = num(fd.get('weight'));
   const food = {
@@ -802,11 +821,7 @@ view.addEventListener('input', e => {
     ingQuery = t.value;
     $('#ingList').innerHTML = ingList(ingQuery);
   }
-  // Gewichtsfeld nur bei Einheiten zeigen, die kein Gewicht haben (Stück, EL, …)
-  if (t.name === 'unit') {
-    const box = $('#weightBox');
-    if (box) box.hidden = !t.value.trim() || t.value.trim() === 'g' || t.value.trim() === 'ml';
-  }
+  if (t.id === 'unitCustom') syncUnitUI();
 });
 
 view.addEventListener('change', e => {
@@ -815,6 +830,7 @@ view.addEventListener('change', e => {
     case 'dateInput': if (t.value) cur = t.value; break;
     case 'statFrom': statState.from = t.value; break;
     case 'statTo': statState.to = t.value; break;
+    case 'foodUnit': syncUnitUI(); return;
     case 'impTracking': importFile(t, 'tracking'); return;
     case 'impFoods': importFile(t, 'foods'); return;
     default: return;
