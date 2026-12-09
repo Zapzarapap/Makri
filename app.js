@@ -6,6 +6,7 @@ const NUT = ['kcal', 'protein', 'carbs', 'sugar', 'fat'];
 const LABEL = { kcal: 'Kalorien', protein: 'Eiweiß', carbs: 'Kohlenhydrate', sugar: 'Zucker', fat: 'Fett' };
 const UNIT_SUGGESTIONS = ['g', 'ml', 'Stück', 'EL', 'TL', 'Scheibe', 'Portion', 'Becher', 'Packung'];
 
+
 const $ = s => document.querySelector(s);
 const view = $('#view');
 
@@ -219,9 +220,9 @@ function pickList() {
     if (!list.length) return '<p class="muted">Keine Lebensmittel. Lege sie unter Verwalten an.</p>';
     return list.map(f => `<div class="item">
       <div class="grow"><b>${esc(f.name)}</b><small>${foodInfo(f)} · ${fmt(f.kcal)} kcal</small></div>
-      <input class="num" inputmode="decimal" id="amt-${f.id}" value="${f.refAmount}">
-      <select class="unit" id="unit-${f.id}">${unitOptionsHtml(f, f.unit)}</select>
-      <button class="btn sm primary" data-act="addFoodEntry" data-id="${f.id}">+</button>
+      <input class="num" inputmode="decimal" id="amt-${esc(f.id)}" value="${esc(f.refAmount)}">
+      <select class="unit" id="unit-${esc(f.id)}">${unitOptionsHtml(f, f.unit)}</select>
+      <button class="btn sm primary" data-act="addFoodEntry" data-id="${esc(f.id)}">+</button>
     </div>`).join('');
   }
   const list = db.dishes.filter(d => d.name.toLowerCase().includes(q)).sort(byName);
@@ -230,7 +231,7 @@ function pickList() {
     const p = dishTotals(d).perPortion;
     return `<div class="item">
       <div class="grow"><b>${esc(d.name)}</b><small>1 Portion · ${fmt(p.kcal)} kcal · E ${fmt(p.protein, 1)} · KH ${fmt(p.carbs, 1)}</small></div>
-      <button class="btn sm primary" data-act="addDishEntry" data-id="${d.id}">+ 1 Portion</button>
+      <button class="btn sm primary" data-act="addDishEntry" data-id="${esc(d.id)}">+ 1 Portion</button>
     </div>`;
   }).join('');
 }
@@ -241,7 +242,7 @@ function entryHtml(e) {
     <div class="grow"><b>${esc(e.name)}</b>
       <small>${fmt(e.amount, 2)} ${esc(e.unit)} · ${fmt(e.kcal)} kcal · E ${fmt(e.protein, 1)} · KH ${fmt(e.carbs, 1)} · Zucker ${fmt(e.sugar, 1)} · F ${fmt(e.fat, 1)}</small>
     </div>
-    <button class="btn sm danger" data-act="delEntry" data-id="${e.id}" aria-label="Eintrag löschen">✕</button>
+    <button class="btn sm danger" data-act="delEntry" data-id="${esc(e.id)}" aria-label="Eintrag löschen">✕</button>
   </div>`;
 }
 
@@ -328,17 +329,16 @@ function foodForm() {
     <div>
       <span class="lab">Bezugsmenge</span>
       <div class="row">
-        <input name="refAmount" class="num" inputmode="decimal" value="${f.refAmount}" aria-label="Menge">
+        <input name="refAmount" class="num" inputmode="decimal" value="${esc(f.refAmount)}" aria-label="Menge">
         <select id="foodUnit" name="unit" class="unit" aria-label="Einheit">${unitSelectOptions(f.unit)}</select>
       </div>
-      <input id="unitCustom" name="unitCustom" class="custom-unit" placeholder="eigene Einheit, z. B. Löffel" value="${UNIT_SUGGESTIONS.includes(f.unit) ? '' : esc(f.unit)}" ${UNIT_SUGGESTIONS.includes(f.unit) ? 'hidden' : ''}>
       <p class="hint">Die Nährwerte unten gelten für diese Menge, z. B. 100 g oder 1 Stück.</p>
     </div>
 
     <div id="weightBox" ${isMass ? 'hidden' : ''}>
       <span class="lab">Gewicht pro Einheit <span class="muted">(optional)</span></span>
       <div class="row">
-        <input name="weight" class="num" inputmode="decimal" value="${f.weight || ''}" aria-label="Gewicht pro Einheit">
+        <input name="weight" class="num" inputmode="decimal" value="${esc(f.weight || '')}" aria-label="Gewicht pro Einheit">
         <select name="weightUnit" class="unit" aria-label="Gewichtseinheit">
           <option value="g"${f.weightUnit !== 'ml' ? ' selected' : ''}>g</option>
           <option value="ml"${f.weightUnit === 'ml' ? ' selected' : ''}>ml</option>
@@ -348,11 +348,11 @@ function foodForm() {
     </div>
 
     <div class="grid2">
-      <label>kcal<input name="kcal" inputmode="decimal" value="${f.kcal}"></label>
-      <label>Eiweiß (g)<input name="protein" inputmode="decimal" value="${f.protein}"></label>
-      <label>Kohlenhydrate (g)<input name="carbs" inputmode="decimal" value="${f.carbs}"></label>
-      <label>Zucker (g)<input name="sugar" inputmode="decimal" value="${f.sugar}"></label>
-      <label>Fett (g)<input name="fat" inputmode="decimal" value="${f.fat}"></label>
+      <label>kcal<input name="kcal" inputmode="decimal" value="${esc(f.kcal)}"></label>
+      <label>Eiweiß (g)<input name="protein" inputmode="decimal" value="${esc(f.protein)}"></label>
+      <label>Kohlenhydrate (g)<input name="carbs" inputmode="decimal" value="${esc(f.carbs)}"></label>
+      <label>Zucker (g)<input name="sugar" inputmode="decimal" value="${esc(f.sugar)}"></label>
+      <label>Fett (g)<input name="fat" inputmode="decimal" value="${esc(f.fat)}"></label>
     </div>
 
     <div class="row">
@@ -362,22 +362,18 @@ function foodForm() {
   </form>`;
 }
 
-// Auswahl für die Einheit; "andere" öffnet ein Textfeld für eigene Einheiten
+// Auswahl für die Einheit. Ein bereits gespeicherter Wert bleibt beim Bearbeiten erhalten.
 function unitSelectOptions(current) {
-  const list = [...UNIT_SUGGESTIONS, 'andere'];
-  const sel = UNIT_SUGGESTIONS.includes(current) ? current : 'andere';
-  return list.map(u => `<option value="${esc(u)}"${u === sel ? ' selected' : ''}>${esc(u)}</option>`).join('');
+  const list = current && !UNIT_SUGGESTIONS.includes(current) ? [...UNIT_SUGGESTIONS, current] : UNIT_SUGGESTIONS;
+  return list.map(u => `<option value="${esc(u)}"${u === current ? ' selected' : ''}>${esc(u)}</option>`).join('');
 }
 
-// Eigenes Textfeld und Gewichtsfeld passend zur gewählten Einheit ein- oder ausblenden
+// Gewichtsfeld nur bei Einheiten zeigen, die kein eigenes Gewicht haben (Stück, EL, …)
 function syncUnitUI() {
-  const sel = $('#foodForm select[name=unit]');
-  const custom = $('#unitCustom');
-  if (!sel || !custom) return;
-  const other = sel.value === 'andere';
-  custom.hidden = !other;
-  const u = (other ? custom.value : sel.value).trim();
-  $('#weightBox').hidden = !u || u === 'g' || u === 'ml';
+  const sel = $('#foodUnit');
+  if (!sel) return;
+  const u = sel.value;
+  $('#weightBox').hidden = u === 'g' || u === 'ml';
 }
 
 function foodList(q) {
@@ -389,8 +385,8 @@ function foodList(q) {
       <small>je ${foodInfo(f)}</small>
       <small>${fmt(f.kcal)} kcal · E ${fmt(f.protein, 1)} · KH ${fmt(f.carbs, 1)} · Zucker ${fmt(f.sugar, 1)} · F ${fmt(f.fat, 1)}</small>
     </div>
-    <button class="btn sm" data-act="editFood" data-id="${f.id}">Bearbeiten</button>
-    <button class="btn sm danger" data-act="delFood" data-id="${f.id}" aria-label="Löschen">✕</button>
+    <button class="btn sm" data-act="editFood" data-id="${esc(f.id)}">Bearbeiten</button>
+    <button class="btn sm danger" data-act="delFood" data-id="${esc(f.id)}" aria-label="Löschen">✕</button>
   </div>`).join('');
 }
 
@@ -401,8 +397,8 @@ function dishRow(d) {
     <div class="grow"><b>${esc(d.name)}</b>
       <small>${fmt(d.portions, 2)} Portionen · pro Portion ${fmt(p.kcal)} kcal · E ${fmt(p.protein, 1)} · KH ${fmt(p.carbs, 1)} · Zucker ${fmt(p.sugar, 1)} · F ${fmt(p.fat, 1)}${t.missing ? ' · ⚠ Zutat fehlt' : ''}</small>
     </div>
-    <button class="btn sm" data-act="editDish" data-id="${d.id}">Bearbeiten</button>
-    <button class="btn sm danger" data-act="delDish" data-id="${d.id}" aria-label="Löschen">✕</button>
+    <button class="btn sm" data-act="editDish" data-id="${esc(d.id)}">Bearbeiten</button>
+    <button class="btn sm danger" data-act="delDish" data-id="${esc(d.id)}" aria-label="Löschen">✕</button>
   </div>`;
 }
 
@@ -414,9 +410,9 @@ function ingList(q) {
   if (!list.length) return '<p class="muted">Keine Zutat gefunden. Lege sie unter Lebensmittel an.</p>';
   return list.map(f => `<div class="item">
     <div class="grow"><b>${esc(f.name)}</b><small>je ${foodInfo(f)}</small></div>
-    <input class="num" inputmode="decimal" id="ing-amt-${f.id}" value="${f.refAmount}" aria-label="Menge">
-    <select class="unit" id="ing-unit-${f.id}" aria-label="Einheit">${unitOptionsHtml(f, f.unit)}</select>
-    <button class="btn sm primary" type="button" data-act="addIng" data-id="${f.id}">+</button>
+    <input class="num" inputmode="decimal" id="ing-amt-${esc(f.id)}" value="${esc(f.refAmount)}" aria-label="Menge">
+    <select class="unit" id="ing-unit-${esc(f.id)}" aria-label="Einheit">${unitOptionsHtml(f, f.unit)}</select>
+    <button class="btn sm primary" type="button" data-act="addIng" data-id="${esc(f.id)}">+</button>
   </div>`).join('');
 }
 
@@ -425,7 +421,7 @@ function dishForm() {
   const t = dishTotals(d).perPortion;
   return `<form id="dishForm" class="form">
     <label>Name<input id="dName" required value="${esc(d.name)}" placeholder="z. B. Mozzarella-Salat"></label>
-    <label>Portionen<input id="dPortions" class="num" inputmode="decimal" value="${d.portions}"></label>
+    <label>Portionen<input id="dPortions" class="num" inputmode="decimal" value="${esc(d.portions)}"></label>
 
     <div>
       <span class="lab">Zutaten</span>
@@ -467,7 +463,7 @@ function goalsList() {
     <div class="grow"><b>ab ${deDate(g.from)}</b>
       <small>${fmt(g.kcal)} kcal · E ${fmt(g.protein)} g · KH ${fmt(g.carbs)} g · Zucker ${fmt(g.sugar)} g · F ${fmt(g.fat)} g</small>
     </div>
-    <button class="btn sm danger" data-act="delGoal" data-from="${g.from}" aria-label="Ziel löschen">✕</button>
+    <button class="btn sm danger" data-act="delGoal" data-from="${esc(g.from)}" aria-label="Ziel löschen">✕</button>
   </div>`).join('');
 }
 
@@ -481,8 +477,7 @@ function syncDish() {
 }
 
 function saveFood(fd) {
-  const sel = String(fd.get('unit') || 'g');
-  const unit = (sel === 'andere' ? String(fd.get('unitCustom') || '') : sel).trim() || 'g';
+  const unit = String(fd.get('unit') || 'g');
   const isMass = unit === 'g' || unit === 'ml';
   const weight = num(fd.get('weight'));
   const food = {
@@ -661,6 +656,9 @@ function exportFile(kind) {
   }
 }
 
+// Importierte Datensätze brauchen eine Id und einen Namen
+const valid = x => x && typeof x.id === 'string' && typeof x.name === 'string';
+
 function upsert(list, items) {
   items.forEach(it => {
     const i = list.findIndex(x => x.id === it.id);
@@ -694,8 +692,8 @@ async function importFile(input, kind) {
     alert(`${n} Einträge und Ziele importiert.`);
   } else {
     if (data.type !== 'makri-foods') { alert('Das ist keine Makri-Lebensmittel-Datei.'); return; }
-    upsert(db.foods, data.foods || []);
-    upsert(db.dishes, data.dishes || []);
+    upsert(db.foods, (data.foods || []).filter(valid));
+    upsert(db.dishes, (data.dishes || []).filter(valid));
     save();
     alert(`${(data.foods || []).length} Lebensmittel und ${(data.dishes || []).length} Gerichte importiert.`);
   }
@@ -821,7 +819,6 @@ view.addEventListener('input', e => {
     ingQuery = t.value;
     $('#ingList').innerHTML = ingList(ingQuery);
   }
-  if (t.id === 'unitCustom') syncUnitUI();
 });
 
 view.addEventListener('change', e => {
