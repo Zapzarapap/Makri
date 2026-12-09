@@ -128,7 +128,7 @@ input, select {
 }
 input.num { width: 90px; flex: 0 0 90px; text-align: right; }
 select.unit, input.unit { width: 130px; flex: 0 0 130px; }
-label { display: block; font-size: 14px; color: var(--muted); }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
 label input, label select { margin-top: 4px; color: var(--ink); }
 .form { display: grid; gap: 12px; margin-bottom: 4px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

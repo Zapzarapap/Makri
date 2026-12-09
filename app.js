@@ -47,6 +47,7 @@ let picker = null;            // {kind:'food'|'dish', q, time}
 let manageSec = 'food';       // food | dish | goal | data
 let editFood = null;          // Lebensmittel im Bearbeitungsmodus
 let draftDish = null;         // Gericht im Bearbeitungsmodus
+let ingQuery = '';            // Suchbegriff für Zutaten im Gericht
 let statState = { preset: 30, from: null, to: null };
 
 /* ---------- Einheiten und Umrechnung ----------
@@ -143,7 +144,8 @@ function addEntry(entry) {
   save();
 }
 
-function pickerTime() { return (picker && picker.time) || nowTime(); }
+// Uhrzeit wird automatisch beim Hinzufügen gesetzt
+function pickerTime() { return nowTime(); }
 
 /* ---------- Ansicht: Eintragen ---------- */
 function renderToday() {
@@ -204,9 +206,6 @@ function pickerHtml() {
     <div class="row between">
       <b>${picker.kind === 'food' ? 'Lebensmittel' : 'Gericht'} wählen</b>
       <button class="btn sm ghost" data-act="closePick">Schließen</button>
-    </div>
-    <div class="row">
-      <label class="grow">Uhrzeit<input type="time" id="entryTime" value="${pickerTime()}"></label>
     </div>
     <input type="search" id="pickQ" placeholder="suchen …" value="${esc(picker.q)}">
     <div id="pickList">${pickList()}</div>
@@ -336,7 +335,7 @@ function foodForm() {
       <p class="hint">Die Nährwerte unten gelten für diese Menge, z. B. 100 g oder 1 Stück.</p>
     </div>
 
-    <div>
+    <div id="weightBox" ${isMass ? 'hidden' : ''}>
       <span class="lab">Gewicht pro Einheit <span class="muted">(optional)</span></span>
       <div class="row">
         <input name="weight" class="num" inputmode="decimal" value="${f.weight || ''}" aria-label="Gewicht pro Einheit">
@@ -389,29 +388,36 @@ function dishRow(d) {
   </div>`;
 }
 
+// Suche nach Zutaten für das Gericht; Treffer zeigen Menge und Einheit zum direkten Hinzufügen
+function ingList(q) {
+  const s = (q || '').trim().toLowerCase();
+  if (!s) return '<p class="muted">Tippe einen Namen, um eine Zutat zu suchen.</p>';
+  const list = db.foods.filter(f => f.name.toLowerCase().includes(s)).sort(byName).slice(0, 8);
+  if (!list.length) return '<p class="muted">Keine Zutat gefunden. Lege sie unter Lebensmittel an.</p>';
+  return list.map(f => `<div class="item">
+    <div class="grow"><b>${esc(f.name)}</b><small>je ${foodInfo(f)}</small></div>
+    <input class="num" inputmode="decimal" id="ing-amt-${f.id}" value="${f.refAmount}" aria-label="Menge">
+    <select class="unit" id="ing-unit-${f.id}" aria-label="Einheit">${unitOptionsHtml(f, f.unit)}</select>
+    <button class="btn sm primary" type="button" data-act="addIng" data-id="${f.id}">+</button>
+  </div>`).join('');
+}
+
 function dishForm() {
   const d = draftDish || { name: '', portions: 1, ingredients: [] };
   const t = dishTotals(d).perPortion;
-  const foods = db.foods.slice().sort(byName);
-  const first = foods[0];
   return `<form id="dishForm" class="form">
     <label>Name<input id="dName" required value="${esc(d.name)}" placeholder="z. B. Mozzarella-Salat"></label>
     <label>Portionen<input id="dPortions" class="num" inputmode="decimal" value="${d.portions}"></label>
 
     <div>
       <span class="lab">Zutaten</span>
-      ${foods.length ? `
-      <div class="ing-add">
-        <select id="dFood">${foods.map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select>
-        <input id="dAmt" class="num" inputmode="decimal" value="${first ? first.refAmount : ''}" aria-label="Menge">
-        <select id="dUnit" class="unit" aria-label="Einheit">${first ? unitOptionsHtml(first, first.unit) : ''}</select>
-        <button class="btn sm primary" type="button" data-act="addIng">+ Zutat</button>
-      </div>` : '<p class="muted">Lege zuerst Lebensmittel an.</p>'}
       <ul class="ings">${d.ingredients.map((i, idx) => {
         const f = foodById(i.foodId);
         return `<li><span class="grow">${f ? esc(f.name) : '(gelöscht)'} · ${fmt(i.amount, 2)} ${esc(i.unit)}</span>
           <button class="btn sm danger" type="button" data-act="rmIng" data-idx="${idx}" aria-label="Zutat entfernen">✕</button></li>`;
-      }).join('')}</ul>
+      }).join('') || '<li class="muted">Noch keine Zutaten.</li>'}</ul>
+      <input type="search" id="ingQ" placeholder="Zutat suchen …" value="${esc(ingQuery)}">
+      <div id="ingList">${ingList(ingQuery)}</div>
     </div>
 
     <p class="hint">pro Portion: ${fmt(t.kcal)} kcal · E ${fmt(t.protein, 1)} · KH ${fmt(t.carbs, 1)} · Zucker ${fmt(t.sugar, 1)} · F ${fmt(t.fat, 1)}</p>
@@ -495,6 +501,7 @@ function saveDish() {
   const i = db.dishes.findIndex(x => x.id === d.id);
   if (i >= 0) db.dishes[i] = d; else db.dishes.push(d);
   draftDish = null;
+  ingQuery = '';
   save();
   render();
 }
@@ -702,7 +709,7 @@ view.addEventListener('click', e => {
     case 'prev': cur = addDays(cur, -1); break;
     case 'next': cur = addDays(cur, 1); break;
     case 'today': cur = today(); break;
-    case 'pick': picker = { kind, q: '', time: nowTime() }; break;
+    case 'pick': picker = { kind, q: '' }; break;
     case 'closePick': picker = null; break;
 
     case 'addFoodEntry': {
@@ -729,7 +736,7 @@ view.addEventListener('click', e => {
 
     case 'preset': statState.preset = v === 'custom' ? 'custom' : Number(v); break;
 
-    case 'sec': manageSec = v; editFood = null; draftDish = null; break;
+    case 'sec': manageSec = v; editFood = null; draftDish = null; ingQuery = ''; break;
 
     case 'editFood': editFood = db.foods.find(f => f.id === id) || null; break;
     case 'cancelFood': editFood = null; break;
@@ -747,7 +754,7 @@ view.addEventListener('click', e => {
       if (d) draftDish = JSON.parse(JSON.stringify(d));
       break;
     }
-    case 'cancelDish': draftDish = null; break;
+    case 'cancelDish': draftDish = null; ingQuery = ''; break;
     case 'delDish':
       if (confirm('Gericht löschen?')) {
         db.dishes = db.dishes.filter(x => x.id !== id);
@@ -755,12 +762,14 @@ view.addEventListener('click', e => {
       }
       break;
     case 'addIng': {
+      const f = foodById(id);
+      if (!f) break;
+      const amt = num($('#ing-amt-' + id)?.value);
+      const unit = $('#ing-unit-' + id)?.value || f.unit;
+      if (!amt) break;
       syncDish();
-      const fid = $('#dFood')?.value;
-      const amt = num($('#dAmt')?.value);
-      const unit = $('#dUnit')?.value;
-      if (!fid || !amt || !unit) break;
-      draftDish.ingredients.push({ foodId: fid, amount: amt, unit });
+      draftDish.ingredients.push({ foodId: id, amount: amt, unit });
+      ingQuery = '';
       break;
     }
     case 'rmIng':
@@ -789,24 +798,23 @@ view.addEventListener('input', e => {
     $('#pickList').innerHTML = pickList();
   }
   if (t.id === 'foodSearch') $('#foodList').innerHTML = foodList(t.value);
+  if (t.id === 'ingQ') {
+    ingQuery = t.value;
+    $('#ingList').innerHTML = ingList(ingQuery);
+  }
+  // Gewichtsfeld nur bei Einheiten zeigen, die kein Gewicht haben (Stück, EL, …)
+  if (t.name === 'unit') {
+    const box = $('#weightBox');
+    if (box) box.hidden = !t.value.trim() || t.value.trim() === 'g' || t.value.trim() === 'ml';
+  }
 });
 
 view.addEventListener('change', e => {
   const t = e.target;
   switch (t.id) {
     case 'dateInput': if (t.value) cur = t.value; break;
-    case 'entryTime': if (picker) picker.time = t.value; return;
     case 'statFrom': statState.from = t.value; break;
     case 'statTo': statState.to = t.value; break;
-    case 'dFood': {
-      // Einheiten-Auswahl passend zum gewählten Lebensmittel setzen
-      const f = foodById(t.value);
-      if (f) {
-        $('#dUnit').innerHTML = unitOptionsHtml(f, f.unit);
-        $('#dAmt').value = f.refAmount;
-      }
-      return;
-    }
     case 'impTracking': importFile(t, 'tracking'); return;
     case 'impFoods': importFile(t, 'foods'); return;
     default: return;
