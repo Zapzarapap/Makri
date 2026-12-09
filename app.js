@@ -4,7 +4,7 @@
 const KEY = 'makri.v1';
 const NUT = ['kcal', 'protein', 'carbs', 'sugar', 'fat'];
 const LABEL = { kcal: 'Kalorien', protein: 'Eiweiß', carbs: 'Kohlenhydrate', sugar: 'Zucker', fat: 'Fett' };
-const SHORT = { protein: 'E', carbs: 'KH', sugar: 'Zu', fat: 'F' };
+const UNIT_SUGGESTIONS = ['g', 'ml', 'Stück', 'EL', 'TL', 'Scheibe', 'Portion', 'Becher', 'Packung'];
 
 const $ = s => document.querySelector(s);
 const view = $('#view');
@@ -42,22 +42,51 @@ function save() {
 
 /* ---------- UI-Zustand ---------- */
 let tab = 'today';
-let cur = today();          // gewählter Tag
-let picker = null;          // {kind:'food'|'dish', q, time}
-let editFood = null;        // Lebensmittel im Bearbeitungsmodus
-let draftDish = null;       // Gericht im Bearbeitungsmodus
+let cur = today();            // gewählter Tag
+let picker = null;            // {kind:'food'|'dish', q, time}
+let manageSec = 'food';       // food | dish | goal | data
+let editFood = null;          // Lebensmittel im Bearbeitungsmodus
+let draftDish = null;         // Gericht im Bearbeitungsmodus
 let statState = { preset: 30, from: null, to: null };
 
-/* ---------- Berechnungen ---------- */
-function foodById(id) { return db.foods.find(f => f.id === id); }
+/* ---------- Einheiten und Umrechnung ----------
+   Ein Lebensmittel hat eine Bezugsmenge, z. B. 100 g, 1 Stück oder 1 EL.
+   Optional: Gewicht einer Einheit (z. B. 1 Stück = 25 g, 1 EL = 13 g).
+   Dann kann man auch in g oder ml eintragen. */
+function unitsFor(f) {
+  const u = [f.unit];
+  if (f.weight && f.weightUnit && f.weightUnit !== f.unit) u.push(f.weightUnit);
+  return u;
+}
 
-function nutrFor(f, amount) {
-  const k = amount / (f.refAmount || 1);
+// Anteil der Bezugsmenge, der zu einer Eingabe gehört
+function factorFor(f, amount, unit) {
+  const per = f.refAmount || 1;
+  if (f.weight && unit && unit !== f.unit && unit === f.weightUnit) {
+    return amount / (f.weight * per);
+  }
+  return amount / per;
+}
+
+function nutrFor(f, amount, unit) {
+  const k = factorFor(f, amount, unit);
   const o = {};
   NUT.forEach(n => o[n] = (f[n] || 0) * k);
   return o;
 }
 
+function foodById(id) { return db.foods.find(f => f.id === id); }
+
+function unitOptionsHtml(f, selected) {
+  return unitsFor(f).map(u => `<option value="${esc(u)}"${u === selected ? ' selected' : ''}>${esc(u)}</option>`).join('');
+}
+
+function foodInfo(f) {
+  const w = f.weight ? ` (1 ${esc(f.unit)} ≈ ${fmt(f.weight, 1)} ${esc(f.weightUnit)})` : '';
+  return `${fmt(f.refAmount, 2)} ${esc(f.unit)}${w}`;
+}
+
+/* ---------- Berechnungen ---------- */
 function sumEntries(list) {
   const t = { kcal: 0, protein: 0, carbs: 0, sugar: 0, fat: 0 };
   list.forEach(e => NUT.forEach(k => t[k] += e[k] || 0));
@@ -77,7 +106,7 @@ function dishTotals(d) {
   d.ingredients.forEach(i => {
     const f = foodById(i.foodId);
     if (!f) { missing++; return; }
-    const n = nutrFor(f, i.amount);
+    const n = nutrFor(f, i.amount, i.unit);
     NUT.forEach(k => total[k] += n[k]);
   });
   const perPortion = {};
@@ -86,11 +115,11 @@ function dishTotals(d) {
 }
 
 /* Tageseinträge sind Snapshots: Nährwerte und Zutaten werden beim Eintragen eingefroren */
-function makeFoodEntry(f, amount, time) {
+function makeFoodEntry(f, amount, unit, time) {
   return {
-    id: uid(), time, kind: 'food', name: f.name, amount, unit: f.unit,
-    ...nutrFor(f, amount),
-    parts: [{ name: f.name, amount, unit: f.unit }]
+    id: uid(), time, kind: 'food', name: f.name, amount, unit,
+    ...nutrFor(f, amount, unit),
+    parts: [{ name: f.name, amount, unit }]
   };
 }
 
@@ -102,7 +131,7 @@ function makeDishEntry(d, eaten, time) {
     unit: eaten === 1 ? 'Portion' : 'Portionen',
     parts: d.ingredients.map(i => {
       const f = foodById(i.foodId);
-      return { name: f ? f.name : '(gelöscht)', amount: i.amount * s, unit: f ? f.unit : '' };
+      return { name: f ? f.name : '(gelöscht)', amount: i.amount * s, unit: i.unit };
     })
   };
   NUT.forEach(k => e[k] = total[k] * s);
@@ -127,9 +156,9 @@ function renderToday() {
   view.innerHTML = `
   <section class="card">
     <div class="datebar">
-      <button class="btn sm" data-act="prev">◀</button>
+      <button class="btn sm" data-act="prev" aria-label="Tag zurück">◀</button>
       <input type="date" id="dateInput" value="${cur}">
-      <button class="btn sm" data-act="next">▶</button>
+      <button class="btn sm" data-act="next" aria-label="Tag vor">▶</button>
     </div>
     <div class="row between">
       <span class="badge ${day.length ? 'ok' : 'off'}">${day.length ? 'erfasst' : 'nicht erfasst'}</span>
@@ -146,8 +175,8 @@ function renderToday() {
 
   <section class="card">
     <div class="row">
-      <button class="btn" data-act="pick" data-kind="food">+ Lebensmittel</button>
-      <button class="btn" data-act="pick" data-kind="dish">+ Gericht</button>
+      <button class="btn primary grow" data-act="pick" data-kind="food">+ Lebensmittel</button>
+      <button class="btn primary grow" data-act="pick" data-kind="dish">+ Gericht</button>
     </div>
     ${picker ? pickerHtml() : ''}
   </section>
@@ -173,10 +202,12 @@ function bar(k, val, goal) {
 function pickerHtml() {
   return `<div class="picker">
     <div class="row between">
-      <b>${picker.kind === 'food' ? 'Lebensmittel' : 'Gericht'} hinzufügen</b>
-      <button class="btn sm ghost" data-act="closePick">✕</button>
+      <b>${picker.kind === 'food' ? 'Lebensmittel' : 'Gericht'} wählen</b>
+      <button class="btn sm ghost" data-act="closePick">Schließen</button>
     </div>
-    <div class="row"><label class="grow">Uhrzeit<input type="time" id="entryTime" value="${pickerTime()}"></label></div>
+    <div class="row">
+      <label class="grow">Uhrzeit<input type="time" id="entryTime" value="${pickerTime()}"></label>
+    </div>
     <input type="search" id="pickQ" placeholder="suchen …" value="${esc(picker.q)}">
     <div id="pickList">${pickList()}</div>
   </div>`;
@@ -188,9 +219,10 @@ function pickList() {
     const list = db.foods.filter(f => f.name.toLowerCase().includes(q)).sort(byName);
     if (!list.length) return '<p class="muted">Keine Lebensmittel. Lege sie unter Verwalten an.</p>';
     return list.map(f => `<div class="item">
-      <div class="grow"><b>${esc(f.name)}</b><small>je ${fmt(f.refAmount, 2)} ${esc(f.unit)} · ${fmt(f.kcal)} kcal</small></div>
+      <div class="grow"><b>${esc(f.name)}</b><small>${foodInfo(f)} · ${fmt(f.kcal)} kcal</small></div>
       <input class="num" inputmode="decimal" id="amt-${f.id}" value="${f.refAmount}">
-      <button class="btn sm" data-act="addFoodEntry" data-id="${f.id}">+</button>
+      <select class="unit" id="unit-${f.id}">${unitOptionsHtml(f, f.unit)}</select>
+      <button class="btn sm primary" data-act="addFoodEntry" data-id="${f.id}">+</button>
     </div>`).join('');
   }
   const list = db.dishes.filter(d => d.name.toLowerCase().includes(q)).sort(byName);
@@ -199,7 +231,7 @@ function pickList() {
     const p = dishTotals(d).perPortion;
     return `<div class="item">
       <div class="grow"><b>${esc(d.name)}</b><small>1 Portion · ${fmt(p.kcal)} kcal · E ${fmt(p.protein, 1)} · KH ${fmt(p.carbs, 1)}</small></div>
-      <button class="btn sm" data-act="addDishEntry" data-id="${d.id}">+ 1 Portion</button>
+      <button class="btn sm primary" data-act="addDishEntry" data-id="${d.id}">+ 1 Portion</button>
     </div>`;
   }).join('');
 }
@@ -208,67 +240,125 @@ function entryHtml(e) {
   return `<div class="item">
     <div class="time">${esc(e.time)}</div>
     <div class="grow"><b>${esc(e.name)}</b>
-      <small>${fmt(e.amount, 2)} ${esc(e.unit)} · ${fmt(e.kcal)} kcal · E ${fmt(e.protein, 1)} · KH ${fmt(e.carbs, 1)} · Zu ${fmt(e.sugar, 1)} · F ${fmt(e.fat, 1)}</small>
+      <small>${fmt(e.amount, 2)} ${esc(e.unit)} · ${fmt(e.kcal)} kcal · E ${fmt(e.protein, 1)} · KH ${fmt(e.carbs, 1)} · Zucker ${fmt(e.sugar, 1)} · F ${fmt(e.fat, 1)}</small>
     </div>
-    <button class="btn sm danger" data-act="delEntry" data-id="${e.id}">✕</button>
+    <button class="btn sm danger" data-act="delEntry" data-id="${e.id}" aria-label="Eintrag löschen">✕</button>
   </div>`;
 }
 
 /* ---------- Ansicht: Verwalten ---------- */
+const MANAGE_SECTIONS = [['food', 'Lebensmittel'], ['dish', 'Gerichte'], ['goal', 'Ziele'], ['data', 'Daten']];
+
 function renderManage() {
-  view.innerHTML = `
+  const seg = MANAGE_SECTIONS.map(([v, l]) =>
+    `<button class="seg${manageSec === v ? ' on' : ''}" data-act="sec" data-v="${v}">${l}</button>`).join('');
+  const body = {
+    food: foodSection,
+    dish: dishSection,
+    goal: goalSection,
+    data: dataSection
+  }[manageSec]();
+  view.innerHTML = `<nav class="segbar">${seg}</nav>${body}`;
+}
+
+function foodSection() {
+  return `
   <section class="card">
-    <h2>Lebensmittel</h2>
+    <h2>${editFood ? 'Lebensmittel bearbeiten' : 'Neues Lebensmittel'}</h2>
     ${foodForm()}
-    <input type="search" id="foodSearch" placeholder="Lebensmittel suchen …">
+  </section>
+  <section class="card">
+    <h2>Alle Lebensmittel</h2>
+    <input type="search" id="foodSearch" placeholder="suchen …">
     <div id="foodList">${foodList('')}</div>
-  </section>
-
-  <section class="card">
-    <h2>Gerichte</h2>
-    ${dishForm()}
-    <div id="dishList">${db.dishes.slice().sort(byName).map(dishRow).join('') || '<p class="muted">Noch keine Gerichte.</p>'}</div>
-  </section>
-
-  <section class="card">
-    <h2>Ziele</h2>
-    ${goalForm()}
-    ${goalsList()}
-  </section>
-
-  <section class="card">
-    <h2>Daten sichern</h2>
-    <p class="muted">Tracking und Lebensmittel-Datenbank haben jeweils eigenen Export und Import.</p>
-    <div class="row">
-      <button class="btn sm" data-act="exp" data-kind="tracking">Tracking exportieren</button>
-      <button class="btn sm ghost" data-act="imp" data-kind="tracking">Tracking importieren</button>
-    </div>
-    <div class="row">
-      <button class="btn sm" data-act="exp" data-kind="foods">Lebensmittel exportieren</button>
-      <button class="btn sm ghost" data-act="imp" data-kind="foods">Lebensmittel importieren</button>
-    </div>
-    <input type="file" id="impTracking" accept="application/json,.json" class="vh">
-    <input type="file" id="impFoods" accept="application/json,.json" class="vh">
   </section>`;
 }
 
+function dishSection() {
+  return `
+  <section class="card">
+    <h2>${draftDish ? 'Gericht bearbeiten' : 'Neues Gericht'}</h2>
+    ${dishForm()}
+  </section>
+  <section class="card">
+    <h2>Alle Gerichte</h2>
+    ${db.dishes.slice().sort(byName).map(dishRow).join('') || '<p class="muted">Noch keine Gerichte.</p>'}
+  </section>`;
+}
+
+function goalSection() {
+  return `
+  <section class="card">
+    <h2>Neues Ziel</h2>
+    ${goalForm()}
+  </section>
+  <section class="card">
+    <h2>Ziel-Verlauf</h2>
+    ${goalsList()}
+  </section>`;
+}
+
+function dataSection() {
+  return `
+  <section class="card">
+    <h2>Tracking</h2>
+    <p class="muted">Alle Tageseinträge, Ziele.</p>
+    <div class="row">
+      <button class="btn primary grow" data-act="exp" data-kind="tracking">Exportieren</button>
+      <button class="btn grow" data-act="imp" data-kind="tracking">Importieren</button>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Lebensmittel-Datenbank</h2>
+    <p class="muted">Alle Lebensmittel und Gerichte.</p>
+    <div class="row">
+      <button class="btn primary grow" data-act="exp" data-kind="foods">Exportieren</button>
+      <button class="btn grow" data-act="imp" data-kind="foods">Importieren</button>
+    </div>
+  </section>
+  <input type="file" id="impTracking" accept="application/json,.json" class="vh">
+  <input type="file" id="impFoods" accept="application/json,.json" class="vh">`;
+}
+
 function foodForm() {
-  const f = editFood || { name: '', refAmount: 100, unit: 'g', kcal: '', protein: '', carbs: '', sugar: '', fat: '' };
+  const f = editFood || { name: '', refAmount: 100, unit: 'g', weight: '', weightUnit: 'g', kcal: '', protein: '', carbs: '', sugar: '', fat: '' };
+  const isMass = f.unit === 'g' || f.unit === 'ml';
   return `<form id="foodForm" class="form">
+    <label>Name<input name="name" required value="${esc(f.name)}"></label>
+
+    <div>
+      <span class="lab">Bezugsmenge</span>
+      <div class="row">
+        <input name="refAmount" class="num" inputmode="decimal" value="${f.refAmount}" aria-label="Menge">
+        <input name="unit" list="unitList" class="unit" value="${esc(f.unit)}" aria-label="Einheit" placeholder="g, ml, Stück, EL …">
+        <datalist id="unitList">${UNIT_SUGGESTIONS.map(u => `<option value="${u}">`).join('')}</datalist>
+      </div>
+      <p class="hint">Die Nährwerte unten gelten für diese Menge, z. B. 100 g oder 1 Stück.</p>
+    </div>
+
+    <div>
+      <span class="lab">Gewicht pro Einheit <span class="muted">(optional)</span></span>
+      <div class="row">
+        <input name="weight" class="num" inputmode="decimal" value="${f.weight || ''}" aria-label="Gewicht pro Einheit">
+        <select name="weightUnit" class="unit" aria-label="Gewichtseinheit">
+          <option value="g"${f.weightUnit !== 'ml' ? ' selected' : ''}>g</option>
+          <option value="ml"${f.weightUnit === 'ml' ? ' selected' : ''}>ml</option>
+        </select>
+      </div>
+      <p class="hint">Nur für Stück, EL, TL & Co. Beispiel: 1 Stück = 25 g, 1 EL Olivenöl = 13 g. Dann kannst du auch in g oder ml eintragen.</p>
+    </div>
+
     <div class="grid2">
-      <label class="span2">Name<input name="name" required value="${esc(f.name)}"></label>
-      <label>Bezugsmenge<input name="refAmount" inputmode="decimal" value="${f.refAmount}"></label>
-      <label>Einheit<input name="unit" value="${esc(f.unit)}" placeholder="g, ml, Stück …"></label>
       <label>kcal<input name="kcal" inputmode="decimal" value="${f.kcal}"></label>
       <label>Eiweiß (g)<input name="protein" inputmode="decimal" value="${f.protein}"></label>
       <label>Kohlenhydrate (g)<input name="carbs" inputmode="decimal" value="${f.carbs}"></label>
       <label>Zucker (g)<input name="sugar" inputmode="decimal" value="${f.sugar}"></label>
       <label>Fett (g)<input name="fat" inputmode="decimal" value="${f.fat}"></label>
     </div>
-    <p class="muted">Nährwerte beziehen sich auf die Bezugsmenge, z. B. 100 g oder 1 Stück.</p>
+
     <div class="row">
-      <button class="btn" type="submit">${editFood ? 'Speichern' : 'Anlegen'}</button>
-      ${editFood ? '<button class="btn sm ghost" type="button" data-act="cancelFood">Abbrechen</button>' : ''}
+      <button class="btn primary grow" type="submit">${editFood ? 'Speichern' : 'Anlegen'}</button>
+      ${editFood ? '<button class="btn ghost" type="button" data-act="cancelFood">Abbrechen</button>' : ''}
     </div>
   </form>`;
 }
@@ -279,10 +369,11 @@ function foodList(q) {
   if (!list.length) return '<p class="muted">Keine Lebensmittel gefunden.</p>';
   return list.map(f => `<div class="item">
     <div class="grow"><b>${esc(f.name)}</b>
-      <small>je ${fmt(f.refAmount, 2)} ${esc(f.unit)} · ${fmt(f.kcal)} kcal · E ${fmt(f.protein, 1)} · KH ${fmt(f.carbs, 1)} · Zu ${fmt(f.sugar, 1)} · F ${fmt(f.fat, 1)}</small>
+      <small>je ${foodInfo(f)}</small>
+      <small>${fmt(f.kcal)} kcal · E ${fmt(f.protein, 1)} · KH ${fmt(f.carbs, 1)} · Zucker ${fmt(f.sugar, 1)} · F ${fmt(f.fat, 1)}</small>
     </div>
-    <button class="btn sm ghost" data-act="editFood" data-id="${f.id}">✎</button>
-    <button class="btn sm danger" data-act="delFood" data-id="${f.id}">✕</button>
+    <button class="btn sm" data-act="editFood" data-id="${f.id}">Bearbeiten</button>
+    <button class="btn sm danger" data-act="delFood" data-id="${f.id}" aria-label="Löschen">✕</button>
   </div>`).join('');
 }
 
@@ -291,10 +382,10 @@ function dishRow(d) {
   const p = t.perPortion;
   return `<div class="item">
     <div class="grow"><b>${esc(d.name)}</b>
-      <small>${fmt(d.portions, 2)} Portionen · pro Portion ${fmt(p.kcal)} kcal · E ${fmt(p.protein, 1)} · KH ${fmt(p.carbs, 1)} · Zu ${fmt(p.sugar, 1)} · F ${fmt(p.fat, 1)}${t.missing ? ' · ⚠ Zutat fehlt' : ''}</small>
+      <small>${fmt(d.portions, 2)} Portionen · pro Portion ${fmt(p.kcal)} kcal · E ${fmt(p.protein, 1)} · KH ${fmt(p.carbs, 1)} · Zucker ${fmt(p.sugar, 1)} · F ${fmt(p.fat, 1)}${t.missing ? ' · ⚠ Zutat fehlt' : ''}</small>
     </div>
-    <button class="btn sm ghost" data-act="editDish" data-id="${d.id}">✎</button>
-    <button class="btn sm danger" data-act="delDish" data-id="${d.id}">✕</button>
+    <button class="btn sm" data-act="editDish" data-id="${d.id}">Bearbeiten</button>
+    <button class="btn sm danger" data-act="delDish" data-id="${d.id}" aria-label="Löschen">✕</button>
   </div>`;
 }
 
@@ -302,41 +393,47 @@ function dishForm() {
   const d = draftDish || { name: '', portions: 1, ingredients: [] };
   const t = dishTotals(d).perPortion;
   const foods = db.foods.slice().sort(byName);
+  const first = foods[0];
   return `<form id="dishForm" class="form">
-    <div class="grid2">
-      <label class="span2">Name<input id="dName" required value="${esc(d.name)}" placeholder="z. B. Mozzarella-Salat"></label>
-      <label>Portionen<input id="dPortions" inputmode="decimal" value="${d.portions}"></label>
+    <label>Name<input id="dName" required value="${esc(d.name)}" placeholder="z. B. Mozzarella-Salat"></label>
+    <label>Portionen<input id="dPortions" class="num" inputmode="decimal" value="${d.portions}"></label>
+
+    <div>
+      <span class="lab">Zutaten</span>
+      ${foods.length ? `
+      <div class="ing-add">
+        <select id="dFood">${foods.map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select>
+        <input id="dAmt" class="num" inputmode="decimal" value="${first ? first.refAmount : ''}" aria-label="Menge">
+        <select id="dUnit" class="unit" aria-label="Einheit">${first ? unitOptionsHtml(first, first.unit) : ''}</select>
+        <button class="btn sm primary" type="button" data-act="addIng">+ Zutat</button>
+      </div>` : '<p class="muted">Lege zuerst Lebensmittel an.</p>'}
+      <ul class="ings">${d.ingredients.map((i, idx) => {
+        const f = foodById(i.foodId);
+        return `<li><span class="grow">${f ? esc(f.name) : '(gelöscht)'} · ${fmt(i.amount, 2)} ${esc(i.unit)}</span>
+          <button class="btn sm danger" type="button" data-act="rmIng" data-idx="${idx}" aria-label="Zutat entfernen">✕</button></li>`;
+      }).join('')}</ul>
     </div>
-    <div class="ing-add">
-      <select id="dFood">${foods.map(f => `<option value="${f.id}">${esc(f.name)} (${fmt(f.refAmount, 2)} ${esc(f.unit)})</option>`).join('')}</select>
-      <input id="dAmt" class="num" inputmode="decimal" placeholder="Menge">
-      <button class="btn sm" type="button" data-act="addIng">+ Zutat</button>
-    </div>
-    <ul class="ings">${d.ingredients.map((i, idx) => {
-      const f = foodById(i.foodId);
-      return `<li><span class="grow">${f ? esc(f.name) : '(gelöscht)'} · ${fmt(i.amount, 2)} ${f ? esc(f.unit) : ''}</span>
-        <button class="btn sm danger" type="button" data-act="rmIng" data-idx="${idx}">✕</button></li>`;
-    }).join('')}</ul>
-    <p class="muted">pro Portion: ${fmt(t.kcal)} kcal · E ${fmt(t.protein, 1)} · KH ${fmt(t.carbs, 1)} · Zu ${fmt(t.sugar, 1)} · F ${fmt(t.fat, 1)}</p>
+
+    <p class="hint">pro Portion: ${fmt(t.kcal)} kcal · E ${fmt(t.protein, 1)} · KH ${fmt(t.carbs, 1)} · Zucker ${fmt(t.sugar, 1)} · F ${fmt(t.fat, 1)}</p>
     <div class="row">
-      <button class="btn" type="submit">${draftDish ? 'Speichern' : 'Gericht anlegen'}</button>
-      ${draftDish ? '<button class="btn sm ghost" type="button" data-act="cancelDish">Abbrechen</button>' : ''}
+      <button class="btn primary grow" type="submit">${draftDish ? 'Speichern' : 'Gericht anlegen'}</button>
+      ${draftDish ? '<button class="btn ghost" type="button" data-act="cancelDish">Abbrechen</button>' : ''}
     </div>
   </form>`;
 }
 
 function goalForm() {
   return `<form id="goalForm" class="form">
+    <label>Gültig ab<input type="date" name="from" value="${today()}" required></label>
     <div class="grid2">
-      <label class="span2">Gültig ab<input type="date" name="from" value="${today()}" required></label>
       <label>kcal<input name="kcal" inputmode="decimal"></label>
       <label>Eiweiß (g)<input name="protein" inputmode="decimal"></label>
       <label>Kohlenhydrate (g)<input name="carbs" inputmode="decimal"></label>
       <label>Zucker (g)<input name="sugar" inputmode="decimal"></label>
       <label>Fett (g)<input name="fat" inputmode="decimal"></label>
     </div>
-    <p class="muted">Ein neues Ziel gilt ab dem gewählten Tag. Frühere Tage behalten ihr damaliges Ziel.</p>
-    <div class="row"><button class="btn" type="submit">Ziel speichern</button></div>
+    <p class="hint">Ein neues Ziel gilt ab dem gewählten Tag. Frühere Tage behalten ihr damaliges Ziel.</p>
+    <div class="row"><button class="btn primary grow" type="submit">Ziel speichern</button></div>
   </form>`;
 }
 
@@ -344,13 +441,13 @@ function goalsList() {
   if (!db.goals.length) return '<p class="muted">Noch keine Ziele.</p>';
   return db.goals.slice().sort((a, b) => b.from.localeCompare(a.from)).map(g => `<div class="item">
     <div class="grow"><b>ab ${deDate(g.from)}</b>
-      <small>${fmt(g.kcal)} kcal · E ${fmt(g.protein)} g · KH ${fmt(g.carbs)} g · Zu ${fmt(g.sugar)} g · F ${fmt(g.fat)} g</small>
+      <small>${fmt(g.kcal)} kcal · E ${fmt(g.protein)} g · KH ${fmt(g.carbs)} g · Zucker ${fmt(g.sugar)} g · F ${fmt(g.fat)} g</small>
     </div>
-    <button class="btn sm danger" data-act="delGoal" data-from="${g.from}">✕</button>
+    <button class="btn sm danger" data-act="delGoal" data-from="${g.from}" aria-label="Ziel löschen">✕</button>
   </div>`).join('');
 }
 
-/* Formulardaten der Gericht-Maske in den Entwurf übernehmen, bevor neu gerendert wird */
+/* Gericht-Maske: Eingaben in den Entwurf übernehmen, bevor neu gerendert wird */
 function syncDish() {
   if (!draftDish) draftDish = { id: uid(), name: '', portions: 1, ingredients: [] };
   const n = document.getElementById('dName');
@@ -360,17 +457,24 @@ function syncDish() {
 }
 
 function saveFood(fd) {
+  const unit = String(fd.get('unit') || '').trim() || 'g';
+  const isMass = unit === 'g' || unit === 'ml';
+  const weight = num(fd.get('weight'));
   const food = {
     id: editFood ? editFood.id : uid(),
-    name: String(fd.get('name')).trim(),
+    name: String(fd.get('name') || '').trim(),
     refAmount: num(fd.get('refAmount')) || 1,
-    unit: String(fd.get('unit')).trim() || 'g',
+    unit,
     kcal: num(fd.get('kcal')),
     protein: num(fd.get('protein')),
     carbs: num(fd.get('carbs')),
     sugar: num(fd.get('sugar')),
     fat: num(fd.get('fat'))
   };
+  if (!isMass && weight > 0) {
+    food.weight = weight;
+    food.weightUnit = fd.get('weightUnit') === 'ml' ? 'ml' : 'g';
+  }
   if (!food.name) return;
   const i = db.foods.findIndex(f => f.id === food.id);
   if (i >= 0) db.foods[i] = food; else db.foods.push(food);
@@ -382,7 +486,12 @@ function saveFood(fd) {
 function saveDish() {
   syncDish();
   if (!draftDish.name) return;
-  const d = { id: draftDish.id, name: draftDish.name, portions: draftDish.portions, ingredients: draftDish.ingredients };
+  const d = {
+    id: draftDish.id,
+    name: draftDish.name,
+    portions: draftDish.portions,
+    ingredients: draftDish.ingredients
+  };
   const i = db.dishes.findIndex(x => x.id === d.id);
   if (i >= 0) db.dishes[i] = d; else db.dishes.push(d);
   draftDish = null;
@@ -457,13 +566,13 @@ function renderStats() {
 
   const presets = [[7, '7 Tage'], [30, '30 Tage'], [90, '3 Monate'], [365, '1 Jahr'], ['custom', 'Eigen']];
   const seg = presets.map(([v, l]) =>
-    `<button class="btn sm${statState.preset === v ? ' on' : ''}" data-act="preset" data-v="${v}">${l}</button>`).join('');
+    `<button class="seg${statState.preset === v ? ' on' : ''}" data-act="preset" data-v="${v}">${l}</button>`).join('');
 
   view.innerHTML = `
+  <nav class="segbar">${seg}</nav>
+
   <section class="card">
-    <h2>Zeitraum</h2>
-    <div class="segs">${seg}</div>
-    ${statState.preset === 'custom' ? `<div class="grid2" style="margin-top:10px">
+    ${statState.preset === 'custom' ? `<div class="grid2">
       <label>Von<input type="date" id="statFrom" value="${from}"></label>
       <label>Bis<input type="date" id="statTo" value="${to}"></label></div>` : ''}
     <p class="muted">${deDate(from)} – ${deDate(to)} · erfasst: ${erf} von ${days.length} Tagen</p>
@@ -474,10 +583,10 @@ function renderStats() {
     <h2>Ø pro erfasstem Tag</h2>
     <div class="stats">
       <div class="stat"><b>${fmt(avg('kcal'))}</b><span>kcal</span></div>
-      <div class="stat"><b>${fmt(avg('protein'))} g</b><span>Eiweiß</span></div>
-      <div class="stat"><b>${fmt(avg('carbs'))} g</b><span>Kohlenhydrate</span></div>
+      <div class="stat"><b>${fmt(avg('protein'), 1)} g</b><span>Eiweiß</span></div>
+      <div class="stat"><b>${fmt(avg('carbs'), 1)} g</b><span>Kohlenhydrate</span></div>
       <div class="stat"><b>${fmt(avg('sugar'), 1)} g</b><span>Zucker</span></div>
-      <div class="stat"><b>${fmt(avg('fat'))} g</b><span>Fett</span></div>
+      <div class="stat"><b>${fmt(avg('fat'), 1)} g</b><span>Fett</span></div>
     </div>
     ${goalDays
       ? `<p class="muted">Ø ${fmt(pctSum / goalDays)} % des Kalorienziels · innerhalb ±10 % an ${hit} von ${goalDays} Tagen</p>`
@@ -487,7 +596,7 @@ function renderStats() {
   <section class="card">
     <h2>Kalorien pro Tag</h2>
     <div class="chart">${bars.map(b => b.has
-      ? `<div title="${deDate(b.d)}: ${fmt(b.kc)} kcal" style="height:${Math.max(2, b.kc / maxV * 140)}px"></div>`
+      ? `<div title="${deDate(b.d)}: ${fmt(b.kc)} kcal" style="height:${Math.max(2, b.kc / maxV * 150)}px"></div>`
       : `<div class="none" title="${deDate(b.d)}: nicht erfasst"></div>`).join('')}</div>
     <div class="chart-x"><span>${deDate(from)}</span><span>${deDate(to)}</span></div>
   </section>
@@ -595,11 +704,13 @@ view.addEventListener('click', e => {
     case 'today': cur = today(); break;
     case 'pick': picker = { kind, q: '', time: nowTime() }; break;
     case 'closePick': picker = null; break;
+
     case 'addFoodEntry': {
       const f = foodById(id);
       if (!f) break;
       const amt = num($('#amt-' + id)?.value) || f.refAmount;
-      addEntry(makeFoodEntry(f, amt, pickerTime()));
+      const unit = $('#unit-' + id)?.value || f.unit;
+      addEntry(makeFoodEntry(f, amt, unit, pickerTime()));
       break;
     }
     case 'addDishEntry': {
@@ -617,6 +728,8 @@ view.addEventListener('click', e => {
       break;
 
     case 'preset': statState.preset = v === 'custom' ? 'custom' : Number(v); break;
+
+    case 'sec': manageSec = v; editFood = null; draftDish = null; break;
 
     case 'editFood': editFood = db.foods.find(f => f.id === id) || null; break;
     case 'cancelFood': editFood = null; break;
@@ -645,8 +758,9 @@ view.addEventListener('click', e => {
       syncDish();
       const fid = $('#dFood')?.value;
       const amt = num($('#dAmt')?.value);
-      if (!fid || !amt) break;
-      draftDish.ingredients.push({ foodId: fid, amount: amt });
+      const unit = $('#dUnit')?.value;
+      if (!fid || !amt || !unit) break;
+      draftDish.ingredients.push({ foodId: fid, amount: amt, unit });
       break;
     }
     case 'rmIng':
@@ -684,6 +798,15 @@ view.addEventListener('change', e => {
     case 'entryTime': if (picker) picker.time = t.value; return;
     case 'statFrom': statState.from = t.value; break;
     case 'statTo': statState.to = t.value; break;
+    case 'dFood': {
+      // Einheiten-Auswahl passend zum gewählten Lebensmittel setzen
+      const f = foodById(t.value);
+      if (f) {
+        $('#dUnit').innerHTML = unitOptionsHtml(f, f.unit);
+        $('#dAmt').value = f.refAmount;
+      }
+      return;
+    }
     case 'impTracking': importFile(t, 'tracking'); return;
     case 'impFoods': importFile(t, 'foods'); return;
     default: return;

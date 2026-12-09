@@ -12,6 +12,7 @@ Kalorien- und Makro-Tracker als Web-App (PWA), gedacht für den Einsatz am iPhon
 ## Datenlogik
 
 - Kalorien werden manuell eingegeben (wie auf der Packung).
+- Bezugsmenge frei wählbar (z. B. 100 g, 1 Stück, 1 EL). Optional kann eine Einheit ein Gewicht haben (1 Stück = 25 g), dann lässt sich auch in g oder ml eintragen.
 - Tageseinträge speichern Nährwerte und Zutaten als Snapshot. Änderungen an Lebensmitteln oder Gerichten wirken nicht rückwirkend auf vergangene Tage.
 - Ziele sind datiert. Ein Tag nutzt das jüngste Ziel mit gültig-ab-Datum kleiner oder gleich diesem Tag.
 - Tage ohne Eintrag gelten als „nicht erfasst“ und fließen nicht in Durchschnitte ein.
