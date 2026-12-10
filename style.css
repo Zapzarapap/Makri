@@ -187,7 +187,7 @@ input[type="search"] { scroll-margin-top: 80px; }
 .day-nav .btn { padding: 8px 0; }
 .day-title { display: grid; gap: 6px; justify-items: center; min-width: 0; text-align: center; }
 .day-title b { font-size: 18px; }
-.day-title input { font-size: 14px; padding: 4px 8px; width: auto; }
+.day-title input { padding: 4px 8px; width: auto; }
 .card .badge { margin-top: 12px; }
 .kcal-big { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
 .kcal-big b { font-size: 40px; line-height: 1; color: var(--accent); }
@@ -248,3 +248,7 @@ input[type="search"] { scroll-margin-top: 80px; }
 .item-actions .icon-btn { width: 38px; height: 38px; flex-basis: 38px; }
 
 .pick-controls input.num { max-width: none; }
+
+/* iOS vergrößert die Seite beim Antippen von Feldern mit weniger als 16 px Schrift.
+   Deshalb überall mindestens 16 px in Eingabefeldern (Labels dürfen kleiner bleiben). */
+input, select, textarea { font-size: 16px; }
