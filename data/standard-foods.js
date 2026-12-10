@@ -10,6 +10,7 @@
     ['haferflocken', 'Haferflocken', 100, 'g', 0, 370, 13, 59, 1, 7],
     ['vollkornbrot', 'Vollkornbrot', 100, 'g', 0, 230, 9, 41, 4, 2.5],
     ['weissbrot', 'Weißbrot', 100, 'g', 0, 265, 8, 51, 4, 2.5],
+    ['sauerteigbrot', 'Sauerteigbrot (50 % Roggen, 50 % Weizen)', 100, 'g', 0, 220, 7.5, 42, 1.5, 1.5],
     ['broetchen', 'Brötchen (Weizen)', 1, 'Stück', 60, 168, 5.4, 33, 1.8, 1.2],
     ['kartoffeln', 'Kartoffeln (roh)', 100, 'g', 0, 77, 2, 17, 0.8, 0.1],
     ['couscous', 'Couscous (roh)', 100, 'g', 0, 360, 12, 73, 1, 1.5],
@@ -88,7 +89,7 @@
   ];
 
   window.MAKRI_SEED = {
-    version: 1,
+    version: 2,
     foods: rows.map(([id, name, refAmount, unit, weight, kcal, protein, carbs, sugar, fat]) => {
       const f = { id: 'std-' + id, name, refAmount, unit, kcal, protein, carbs, sugar, fat, builtin: true };
       if (weight) { f.weight = weight; f.weightUnit = 'g'; }

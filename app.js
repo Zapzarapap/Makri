@@ -299,7 +299,7 @@ function pickerHtml() {
       <button class="btn sm ghost" data-act="closePick">Schließen</button>
     </div>
     <input type="search" id="pickQ" placeholder="suchen …" value="${esc(picker.q)}">
-    <div id="pickList">${pickList()}</div>
+    <div id="pickList" class="scrollbox">${pickList()}</div>
   </div>`;
 }
 
@@ -378,7 +378,7 @@ function foodSection() {
   <section class="card">
     <h2>Alle Lebensmittel</h2>
     <input type="search" id="foodSearch" placeholder="suchen …">
-    <div id="foodList">${foodList('')}</div>
+    <div id="foodList" class="scrollbox">${foodList('')}</div>
   </section>`;
 }
 
@@ -975,6 +975,12 @@ view.addEventListener('input', e => {
   }
 });
 
+view.addEventListener('focusin', e => {
+  if (e.target.matches('input[type="search"]')) {
+    setTimeout(() => e.target.scrollIntoView({ block: 'start', behavior: 'smooth' }), 300);
+  }
+});
+
 view.addEventListener('change', e => {
   const t = e.target;
   switch (t.id) {
@@ -1007,6 +1013,46 @@ view.addEventListener('submit', e => {
 
 render();
 
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+/* ---------- Updates (Service Worker, siehe sw.js) ---------- */
+let reloading = false;
+let wantReload = false; // nur neu laden, wenn der Wechsel angefordert wurde
+function activateUpdate(w) {
+  if (!w) return;
+  wantReload = true;
+  w.postMessage({ type: 'SKIP_WAITING' });
 }
+function showUpdateToast(onClick) {
+  const t = $('#toast');
+  t.textContent = 'Neue Version verfügbar ';
+  const b = document.createElement('button');
+  b.className = 'btn sm primary';
+  b.textContent = 'Neu laden';
+  b.addEventListener('click', () => { t.hidden = true; onClick(); });
+  t.append(b);
+  t.hidden = false;
+}
+function registerSW() {
+  if (!('serviceWorker' in navigator) || !location.protocol.startsWith('http')) return;
+  let hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) { hadController = true; return; } // erster Besuch, kein Update
+    if (reloading) return;
+    if (!wantReload) { showUpdateToast(() => location.reload()); return; }
+    reloading = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    const offer = w => { if (w) showUpdateToast(() => activateUpdate(w)); };
+    const track = w => w && w.addEventListener('statechange', () => {
+      if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w);
+    });
+    if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+    track(reg.installing);
+    reg.addEventListener('updatefound', () => track(reg.installing));
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) reg.update().catch(() => {});
+    });
+  }).catch(() => {});
+}
+registerSW();
+

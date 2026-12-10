@@ -1,9 +1,14 @@
-const CACHE = 'makri-v5';
+const CACHE = 'makri-v6';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './data/standard-foods.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
+// Update-Fluss (wie bei Pixel Habits): Ein neuer SW lädt seinen Cache und wartet.
+// Die App zeigt „Neue Version verfügbar – Neu laden“; Antippen schickt SKIP_WAITING.
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
-  self.skipWaiting();
+});
+
+self.addEventListener('message', e => {
+  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', e => {
