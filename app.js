@@ -347,13 +347,15 @@ function pickList() {
 function entryHtml(e, isNew) {
   return `<div class="entry${isNew ? ' is-new' : ''}">
     <div class="entry-time">${esc(e.time)}</div>
-    <div class="entry-info grow">
+    <div class="entry-info">
       <b>${esc(e.name)}</b>
-      <small>${fmt(e.amount, 2)} ${esc(e.unit)} · E ${fmt(e.protein, 1)} · KH ${fmt(e.carbs, 1)} · Zucker ${fmt(e.sugar, 1)} · F ${fmt(e.fat, 1)}</small>
+      <small><span class="entry-kcal">${fmt(e.kcal)} kcal</span> · ${fmt(e.amount, 2)} ${esc(e.unit)}</small>
+      <small>E ${fmt(e.protein, 1)} · KH ${fmt(e.carbs, 1)} · Zucker ${fmt(e.sugar, 1)} · F ${fmt(e.fat, 1)}</small>
     </div>
-    <div class="entry-kcal">${fmt(e.kcal)}<small>kcal</small></div>
-    <button class="icon-btn" data-act="editEntry" data-id="${esc(e.id)}" aria-label="Eintrag bearbeiten">✎</button>
-    <button class="icon-btn danger-txt" data-act="delEntry" data-id="${esc(e.id)}" aria-label="Eintrag löschen">✕</button>
+    <div class="item-actions">
+      <button class="icon-btn" data-act="editEntry" data-id="${esc(e.id)}" aria-label="Eintrag bearbeiten">✎</button>
+      <button class="icon-btn danger-txt" data-act="delEntry" data-id="${esc(e.id)}" aria-label="Eintrag löschen">✕</button>
+    </div>
   </div>`;
 }
 
@@ -430,10 +432,12 @@ function fixPanelHtml() {
   return `<section class="card warn">
     <h2>Gerichte anpassen</h2>
     <p class="muted">Für „${esc(food.name)}“ gibt es die bisherige Einheit nicht mehr. Wähle für jede betroffene Zutat eine passende Einheit und Menge.</p>
-    ${rows.map((r, n) => `<div class="item">
-      <div class="grow"><b>${esc(r.dishName)}</b><small>${esc(food.name)} · bisher ${fmt(r.amount, 2)} ${esc(r.unit)}</small></div>
-      <input class="num" inputmode="decimal" id="fix-amt-${n}" value="${esc(r.amount)}">
-      <select class="unit" id="fix-unit-${n}">${unitOptionsHtml(food, food.unit)}</select>
+    ${rows.map((r, n) => `<div class="pick-item">
+      <div class="pick-info"><b>${esc(r.dishName)}</b><small>${esc(food.name)} · bisher ${fmt(r.amount, 2)} ${esc(r.unit)}</small></div>
+      <div class="pick-controls">
+        <label>Menge<input class="num" inputmode="decimal" id="fix-amt-${n}" value="${esc(r.amount)}"></label>
+        <label>Einheit<select class="unit" id="fix-unit-${n}">${unitOptionsHtml(food, food.unit)}</select></label>
+      </div>
     </div>`).join('')}
     <div class="row">
       <button class="btn primary grow" data-act="applyFix">Übernehmen und speichern</button>
@@ -539,8 +543,10 @@ function foodList(q) {
       <small>je ${foodInfo(f)}${f.builtin ? ' · Standard' : ''}</small>
       <small>${fmt(f.kcal)} kcal · E ${fmt(f.protein, 1)} · KH ${fmt(f.carbs, 1)} · Zucker ${fmt(f.sugar, 1)} · F ${fmt(f.fat, 1)}</small>
     </div>
-    <button class="btn sm" data-act="editFood" data-id="${esc(f.id)}">Bearbeiten</button>
-    <button class="btn sm danger" data-act="delFood" data-id="${esc(f.id)}" aria-label="Löschen">✕</button>
+    <div class="item-actions">
+      <button class="icon-btn" data-act="editFood" data-id="${esc(f.id)}" aria-label="Bearbeiten">✎</button>
+      <button class="icon-btn danger-txt" data-act="delFood" data-id="${esc(f.id)}" aria-label="Löschen">✕</button>
+    </div>
   </div>`).join('');
 }
 
@@ -551,8 +557,10 @@ function dishRow(d) {
     <div class="grow"><b>${esc(d.name)}</b>
       <small>${fmt(d.portions, 2)} Portionen · pro Portion ${fmt(p.kcal)} kcal · E ${fmt(p.protein, 1)} · KH ${fmt(p.carbs, 1)} · Zucker ${fmt(p.sugar, 1)} · F ${fmt(p.fat, 1)}${t.missing ? ' · ⚠ Zutat fehlt' : ''}</small>
     </div>
-    <button class="btn sm" data-act="editDish" data-id="${esc(d.id)}">Bearbeiten</button>
-    <button class="btn sm danger" data-act="delDish" data-id="${esc(d.id)}" aria-label="Löschen">✕</button>
+    <div class="item-actions">
+      <button class="icon-btn" data-act="editDish" data-id="${esc(d.id)}" aria-label="Bearbeiten">✎</button>
+      <button class="icon-btn danger-txt" data-act="delDish" data-id="${esc(d.id)}" aria-label="Löschen">✕</button>
+    </div>
   </div>`;
 }
 
@@ -562,11 +570,13 @@ function ingList(q) {
   if (!s) return '<p class="muted">Tippe einen Namen, um eine Zutat zu suchen.</p>';
   const list = db.foods.filter(f => f.name.toLowerCase().includes(s)).sort(byName).slice(0, 8);
   if (!list.length) return '<p class="muted">Keine Zutat gefunden. Lege sie unter Lebensmittel an.</p>';
-  return list.map(f => `<div class="item">
-    <div class="grow"><b>${esc(f.name)}</b><small>je ${foodInfo(f)}</small></div>
-    <input class="num" inputmode="decimal" id="ing-amt-${esc(f.id)}" value="${esc(f.refAmount)}" aria-label="Menge">
-    <select class="unit" id="ing-unit-${esc(f.id)}" aria-label="Einheit">${unitOptionsHtml(f, f.unit)}</select>
-    <button class="btn sm primary" type="button" data-act="addIng" data-id="${esc(f.id)}">+</button>
+  return list.map(f => `<div class="pick-item">
+    <div class="pick-info"><b>${esc(f.name)}</b><small>je ${foodInfo(f)}</small></div>
+    <div class="pick-controls">
+      <label>Menge<input class="num" inputmode="decimal" id="ing-amt-${esc(f.id)}" value="${esc(f.refAmount)}"></label>
+      <label>Einheit<select class="unit" id="ing-unit-${esc(f.id)}">${unitOptionsHtml(f, f.unit)}</select></label>
+      <button class="btn primary add" type="button" data-act="addIng" data-id="${esc(f.id)}">+ Zutat hinzufügen</button>
+    </div>
   </div>`).join('');
 }
 
@@ -582,7 +592,7 @@ function dishForm() {
       <ul class="ings">${d.ingredients.map((i, idx) => {
         const f = foodById(i.foodId);
         return `<li><span class="grow">${f ? esc(f.name) : '(gelöscht)'} · ${fmt(i.amount, 2)} ${esc(i.unit)}</span>
-          <button class="btn sm danger" type="button" data-act="rmIng" data-idx="${idx}" aria-label="Zutat entfernen">✕</button></li>`;
+          <button class="icon-btn danger-txt" type="button" data-act="rmIng" data-idx="${idx}" aria-label="Zutat entfernen">✕</button></li>`;
       }).join('') || '<li class="muted">Noch keine Zutaten.</li>'}</ul>
       <input type="search" id="ingQ" placeholder="Zutat suchen …" value="${esc(ingQuery)}">
       <div id="ingList">${ingList(ingQuery)}</div>
@@ -617,7 +627,9 @@ function goalsList() {
     <div class="grow"><b>ab ${deDate(g.from)}</b>
       <small>${fmt(g.kcal)} kcal · E ${fmt(g.protein)} g · KH ${fmt(g.carbs)} g · Zucker ${fmt(g.sugar)} g · F ${fmt(g.fat)} g</small>
     </div>
-    <button class="btn sm danger" data-act="delGoal" data-from="${esc(g.from)}" aria-label="Ziel löschen">✕</button>
+    <div class="item-actions">
+      <button class="icon-btn danger-txt" data-act="delGoal" data-from="${esc(g.from)}" aria-label="Ziel löschen">✕</button>
+    </div>
   </div>`).join('');
 }
 
