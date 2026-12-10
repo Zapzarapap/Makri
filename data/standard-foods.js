@@ -32,6 +32,8 @@
     ['lachs', 'Lachs (roh)', 100, 'g', 0, 200, 20, 0, 0, 13],
     ['thunfisch', 'Thunfisch (Dose, abgetropft)', 100, 'g', 0, 116, 26, 0, 0, 1],
 
+    ['rinderbraten', 'Rinderbraten (gegart)', 100, 'g', 0, 225, 27, 0.5, 0, 12.5],
+
     // Milch, Milchprodukte & Eier
     ['milch', 'Milch 3,5 %', 100, 'ml', 0, 64, 3.4, 4.8, 4.8, 3.5],
     ['joghurt', 'Joghurt natur 3,5 %', 100, 'g', 0, 65, 3.5, 4.7, 4.7, 3.5],
@@ -74,6 +76,9 @@
     ['erdnussbutter', 'Erdnussbutter', 100, 'g', 0, 590, 25, 20, 9, 50],
     ['honig', 'Honig', 1, 'EL', 21, 64, 0.1, 17.2, 17.2, 0],
 
+    ['gelierzucker-2-1', 'Gelierzucker 2:1', 100, 'g', 0, 325, 0, 79, 78, 0],
+    ['marmelade-selbstgemacht', 'Marmelade selbst gemacht (Richtwert, Erdbeere 2:1)', 100, 'g', 0, 170, 0.5, 40, 36, 0],
+
     // Öle, Essig, Würzen & Soßen
     ['olivenoel', 'Olivenöl', 1, 'EL', 13, 119, 0, 0, 0, 13],
     ['rapsoel', 'Rapsöl', 1, 'EL', 13, 119, 0, 0, 0, 13],
@@ -95,7 +100,7 @@
   ];
 
   window.MAKRI_SEED = {
-    version: 3,
+    version: 4,
     foods: rows.map(([id, name, refAmount, unit, weight, kcal, protein, carbs, sugar, fat]) => {
       const f = { id: 'std-' + id, name, refAmount, unit, kcal, protein, carbs, sugar, fat, builtin: true };
       if (weight) { f.weight = weight; f.weightUnit = 'g'; }
