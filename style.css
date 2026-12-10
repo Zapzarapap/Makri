@@ -148,7 +148,8 @@ input[type="date"], input[type="time"], input[type="search"] { display: block; w
 .bar-l { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--muted); }
 .bar-t { height: 14px; background: var(--bg); border: 3px solid var(--line); margin-top: 4px; }
 .bar-f { height: 100%; background: var(--accent); }
-.bar-f.over { background: var(--warn); }
+.bar-f.ok { background: var(--ok); }
+.bar-f.warn { background: var(--warn); }
 
 .picker { border: 3px dashed var(--accent); padding: 12px; margin-top: 12px; background: var(--soft2); }
 .picker input[type="search"] { margin: 10px 0; }

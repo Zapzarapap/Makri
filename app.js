@@ -295,6 +295,11 @@ function renderToday() {
   </section>`;
 }
 
+// Farben: Kalorien und Eiweiß werden grün, sobald das Ziel erreicht ist; Fett und Zucker sind immer orange
+function barTone(k, pct) {
+  if (k === 'fat' || k === 'sugar') return 'warn';
+  return pct >= 100 ? 'ok' : '';
+}
 function bar(k, val, goal) {
   const unit = k === 'kcal' ? ' kcal' : ' g';
   if (!goal) {
@@ -303,7 +308,7 @@ function bar(k, val, goal) {
   const pct = Math.round(val / goal * 100);
   return `<div class="bar">
     <div class="bar-l"><span>${LABEL[k]}</span><span>${fmt(val)} / ${fmt(goal)}${unit} · ${pct}%</span></div>
-    <div class="bar-t"><div class="bar-f${pct > 100 ? ' over' : ''}" style="width:${Math.min(pct, 100)}%"></div></div>
+    <div class="bar-t"><div class="bar-f ${barTone(k, pct)}" style="width:${Math.min(pct, 100)}%"></div></div>
   </div>`;
 }
 
