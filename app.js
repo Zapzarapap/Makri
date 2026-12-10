@@ -25,6 +25,19 @@ const valid = x => x && typeof x.id === 'string' && typeof x.name === 'string';
 
 /* ---------- Speicher ---------- */
 let db = load();
+applySeed();
+
+// Standard-Lebensmittel einmalig übernehmen; vom Nutzer gelöschte kommen nicht zurück
+function applySeed() {
+  const seed = window.MAKRI_SEED;
+  if (!seed || (db.seedVersion || 0) >= seed.version) return;
+  db.seedRemoved = db.seedRemoved || [];
+  seed.foods.forEach(f => {
+    if (!db.foods.some(x => x.id === f.id) && !db.seedRemoved.includes(f.id)) db.foods.push({ ...f });
+  });
+  db.seedVersion = seed.version;
+  save();
+}
 
 function load() {
   try {
@@ -481,7 +494,7 @@ function foodList(q) {
   if (!list.length) return '<p class="muted">Keine Lebensmittel gefunden.</p>';
   return list.map(f => `<div class="item">
     <div class="grow"><b>${esc(f.name)}</b>
-      <small>je ${foodInfo(f)}</small>
+      <small>je ${foodInfo(f)}${f.builtin ? ' · Standard' : ''}</small>
       <small>${fmt(f.kcal)} kcal · E ${fmt(f.protein, 1)} · KH ${fmt(f.carbs, 1)} · Zucker ${fmt(f.sugar, 1)} · F ${fmt(f.fat, 1)}</small>
     </div>
     <button class="btn sm" data-act="editFood" data-id="${esc(f.id)}">Bearbeiten</button>
@@ -900,6 +913,7 @@ view.addEventListener('click', e => {
     case 'delFood': {
       const f = foodById(id);
       if (f && confirm(`„${f.name}“ löschen? Gerichte mit dieser Zutat werden unvollständig.`)) {
+        if (f.builtin) (db.seedRemoved ||= []).push(id);
         db.foods = db.foods.filter(x => x.id !== id);
         save();
       }
