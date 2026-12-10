@@ -239,44 +239,60 @@ function upsertFood(food) {
 function pickerTime() { return nowTime(); }
 
 /* ---------- Ansicht: Eintragen ---------- */
+let flashId = null;   // zuletzt eingetragener Eintrag, wird kurz hervorgehoben
+let lastAdd = { key: '', at: 0 }; // Schutz gegen Doppeltipp: derselbe Eintrag innerhalb 800 ms wird ignoriert
+
+function pickerTime() { return nowTime(); }
+
+function dayLabel(d) {
+  return new Date(d + 'T12:00').toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
 function renderToday() {
   const day = db.days[cur] || [];
   const sorted = [...day].sort((a, b) => a.time.localeCompare(b.time));
   const tot = sumEntries(day);
   const goal = goalFor(cur);
   const isToday = cur === today();
+  const macros = NUT.filter(k => k !== 'kcal');
+  const n = day.length;
 
   view.innerHTML = `
   <section class="card">
-    <div class="datebar">
+    <div class="day-nav">
       <button class="btn sm" data-act="prev" aria-label="Tag zurück">◀</button>
-      <input type="date" id="dateInput" value="${cur}">
+      <div class="day-title">
+        <b>${isToday ? 'Heute' : esc(dayLabel(cur))}</b>
+        <input type="date" id="dateInput" value="${cur}" aria-label="Datum wählen">
+      </div>
       <button class="btn sm" data-act="next" aria-label="Tag vor">▶</button>
     </div>
     <div class="row between">
-      <span class="badge ${day.length ? 'ok' : 'off'}">${day.length ? 'erfasst' : 'nicht erfasst'}</span>
-      ${isToday ? '' : '<button class="btn sm ghost" data-act="today">heute</button>'}
+      <span class="badge ${n ? 'ok' : 'off'}">${n ? `${n} ${n === 1 ? 'Eintrag' : 'Einträge'}` : 'nicht erfasst'}</span>
+      ${isToday ? '' : '<button class="btn sm ghost" data-act="today">zurück zu heute</button>'}
     </div>
   </section>
 
   <section class="card">
-    <h2>Fortschritt</h2>
+    <div class="kcal-big"><b>${fmt(tot.kcal)}</b><span>${goal ? '/ ' + fmt(goal.kcal) + ' kcal' : 'kcal'}</span></div>
     ${goal
-      ? NUT.map(k => bar(k, tot[k], goal[k])).join('')
+      ? macros.map(k => bar(k, tot[k], goal[k])).join('')
       : '<p class="muted">Noch keine Ziele. Lege sie unter Verwalten an.</p>'}
   </section>
 
   <section class="card">
-    <div class="row">
-      <button class="btn primary grow" data-act="pick" data-kind="food">+ Lebensmittel</button>
-      <button class="btn primary grow" data-act="pick" data-kind="dish">+ Gericht</button>
+    <div class="add-tabs">
+      <button class="btn${picker && picker.kind === 'food' ? ' primary' : ''}" data-act="pick" data-kind="food">+ Lebensmittel</button>
+      <button class="btn${picker && picker.kind === 'dish' ? ' primary' : ''}" data-act="pick" data-kind="dish">+ Gericht</button>
     </div>
     ${picker ? pickerHtml() : ''}
   </section>
 
   <section class="card">
     <h2>Einträge</h2>
-    ${sorted.length ? sorted.map(e => e.id === entryEdit ? entryEditHtml(e) : entryHtml(e)).join('') : '<p class="muted">Noch nichts eingetragen.</p>'}
+    ${sorted.length
+      ? sorted.map(e => e.id === entryEdit ? entryEditHtml(e) : entryHtml(e, e.id === flashId)).join('')
+      : '<p class="muted">Noch nichts eingetragen. Wähle oben ein Lebensmittel oder Gericht.</p>'}
   </section>`;
 }
 
@@ -294,11 +310,11 @@ function bar(k, val, goal) {
 
 function pickerHtml() {
   return `<div class="picker">
-    <div class="row between">
-      <b>${picker.kind === 'food' ? 'Lebensmittel' : 'Gericht'} wählen</b>
+    <div class="picker-head">
+      <b>${picker.kind === 'food' ? 'Lebensmittel' : 'Gerichte'} auswählen</b>
       <button class="btn sm ghost" data-act="closePick">Schließen</button>
     </div>
-    <input type="search" id="pickQ" placeholder="suchen …" value="${esc(picker.q)}">
+    <input type="search" id="pickQ" placeholder="Name eingeben …" value="${esc(picker.q)}">
     <div id="pickList" class="scrollbox">${pickList()}</div>
   </div>`;
 }
@@ -307,33 +323,37 @@ function pickList() {
   const q = (picker.q || '').toLowerCase();
   if (picker.kind === 'food') {
     const list = db.foods.filter(f => f.name.toLowerCase().includes(q)).sort(byName);
-    if (!list.length) return '<p class="muted">Keine Lebensmittel. Lege sie unter Verwalten an.</p>';
-    return list.map(f => `<div class="item">
-      <div class="grow"><b>${esc(f.name)}</b><small>${foodInfo(f)} · ${fmt(f.kcal)} kcal</small></div>
-      <input class="num" inputmode="decimal" id="amt-${esc(f.id)}" value="${esc(f.refAmount)}">
-      <select class="unit" id="unit-${esc(f.id)}">${unitOptionsHtml(f, f.unit)}</select>
-      <button class="btn sm primary" data-act="addFoodEntry" data-id="${esc(f.id)}">+</button>
+    if (!list.length) return '<p class="muted">Keine Lebensmittel gefunden. Lege sie unter Verwalten an.</p>';
+    return list.map(f => `<div class="pick-item">
+      <div class="pick-info"><b>${esc(f.name)}</b><small>je ${foodInfo(f)} · ${fmt(f.kcal)} kcal</small></div>
+      <div class="pick-controls">
+        <label>Menge<input class="num" inputmode="decimal" id="amt-${esc(f.id)}" value="${esc(f.refAmount)}"></label>
+        <label>Einheit<select class="unit" id="unit-${esc(f.id)}">${unitOptionsHtml(f, f.unit)}</select></label>
+        <button class="btn primary add" data-act="addFoodEntry" data-id="${esc(f.id)}">+ Hinzufügen</button>
+      </div>
     </div>`).join('');
   }
   const list = db.dishes.filter(d => d.name.toLowerCase().includes(q)).sort(byName);
-  if (!list.length) return '<p class="muted">Keine Gerichte. Lege sie unter Verwalten an.</p>';
+  if (!list.length) return '<p class="muted">Keine Gerichte gefunden. Lege sie unter Verwalten an.</p>';
   return list.map(d => {
     const p = dishTotals(d).perPortion;
-    return `<div class="item">
-      <div class="grow"><b>${esc(d.name)}</b><small>1 Portion · ${fmt(p.kcal)} kcal · E ${fmt(p.protein, 1)} · KH ${fmt(p.carbs, 1)}</small></div>
-      <button class="btn sm primary" data-act="addDishEntry" data-id="${esc(d.id)}">+ 1 Portion</button>
+    return `<div class="pick-item">
+      <div class="pick-info"><b>${esc(d.name)}</b><small>1 Portion · ${fmt(p.kcal)} kcal · E ${fmt(p.protein, 1)} · KH ${fmt(p.carbs, 1)}</small></div>
+      <button class="btn primary add" data-act="addDishEntry" data-id="${esc(d.id)}">+ 1 Portion hinzufügen</button>
     </div>`;
   }).join('');
 }
 
-function entryHtml(e) {
-  return `<div class="item">
-    <div class="time">${esc(e.time)}</div>
-    <div class="grow"><b>${esc(e.name)}</b>
-      <small>${fmt(e.amount, 2)} ${esc(e.unit)} · ${fmt(e.kcal)} kcal · E ${fmt(e.protein, 1)} · KH ${fmt(e.carbs, 1)} · Zucker ${fmt(e.sugar, 1)} · F ${fmt(e.fat, 1)}</small>
+function entryHtml(e, isNew) {
+  return `<div class="entry${isNew ? ' is-new' : ''}">
+    <div class="entry-time">${esc(e.time)}</div>
+    <div class="entry-info grow">
+      <b>${esc(e.name)}</b>
+      <small>${fmt(e.amount, 2)} ${esc(e.unit)} · E ${fmt(e.protein, 1)} · KH ${fmt(e.carbs, 1)} · Zucker ${fmt(e.sugar, 1)} · F ${fmt(e.fat, 1)}</small>
     </div>
-    <button class="btn sm" data-act="editEntry" data-id="${esc(e.id)}">Bearbeiten</button>
-    <button class="btn sm danger" data-act="delEntry" data-id="${esc(e.id)}" aria-label="Eintrag löschen">✕</button>
+    <div class="entry-kcal">${fmt(e.kcal)}<small>kcal</small></div>
+    <button class="icon-btn" data-act="editEntry" data-id="${esc(e.id)}" aria-label="Eintrag bearbeiten">✎</button>
+    <button class="icon-btn danger-txt" data-act="delEntry" data-id="${esc(e.id)}" aria-label="Eintrag löschen">✕</button>
   </div>`;
 }
 
@@ -341,16 +361,38 @@ function entryEditHtml(e) {
   const f = e.kind === 'food' && e.foodId ? foodById(e.foodId) : null;
   const unitHtml = f ? unitOptionsHtml(f, e.unit) : `<option>${esc(e.unit)}</option>`;
   return `<form class="entry-edit" id="entryEditForm" data-id="${esc(e.id)}">
-    <div class="row">
+    <div class="ee-grid">
       <label>Uhrzeit<input type="time" name="time" value="${esc(e.time)}"></label>
       <label>Menge<input name="amount" class="num" inputmode="decimal" value="${esc(e.amount)}"></label>
-      <label>Einheit<select name="unit" class="unit"${f ? '' : ' disabled'}>${unitHtml}</select></label>
+      <label class="span2">Einheit<select name="unit" class="unit"${f ? '' : ' disabled'}>${unitHtml}</select></label>
     </div>
-    <div class="row">
-      <button class="btn primary grow" type="submit">Speichern</button>
+    <div class="ee-actions">
+      <button class="btn primary" type="submit">Speichern</button>
       <button class="btn ghost" type="button" data-act="cancelEntry">Abbrechen</button>
     </div>
   </form>`;
+}
+
+/* Eintrag hinzufügen mit Rückmeldung; Doppeltipp wird ignoriert */
+function addBlocked(key) {
+  const now = Date.now();
+  if (lastAdd.key === key && now - lastAdd.at < 800) return true;
+  lastAdd = { key, at: now };
+  return false;
+}
+function commitEntry(entry) {
+  const day = cur;
+  addEntry(entry);
+  flashId = entry.id;
+  setTimeout(() => { flashId = null; }, 1500);
+  notify(`✓ ${entry.name}: ${fmt(entry.kcal)} kcal`, { label: 'Rückgängig', onClick: () => undoEntry(entry.id, day) });
+}
+function undoEntry(id, day) {
+  const list = (db.days[day] || []).filter(x => x.id !== id);
+  if (list.length) db.days[day] = list; else delete db.days[day];
+  save();
+  render();
+  notify('Eintrag entfernt');
 }
 
 /* ---------- Ansicht: Verwalten ---------- */
@@ -875,21 +917,23 @@ view.addEventListener('click', e => {
     case 'prev': cur = addDays(cur, -1); entryEdit = null; break;
     case 'next': cur = addDays(cur, 1); entryEdit = null; break;
     case 'today': cur = today(); entryEdit = null; break;
-    case 'pick': picker = { kind, q: '' }; break;
+    case 'pick': picker = picker && picker.kind === kind ? null : { kind, q: '' }; break;
     case 'closePick': picker = null; break;
 
     case 'addFoodEntry': {
+      if (addBlocked('f:' + id)) break;
       const f = foodById(id);
       if (!f) break;
       const amt = num($('#amt-' + id)?.value) || f.refAmount;
       const unit = $('#unit-' + id)?.value || f.unit;
-      addEntry(makeFoodEntry(f, amt, unit, pickerTime()));
+      commitEntry(makeFoodEntry(f, amt, unit, pickerTime()));
       break;
     }
     case 'addDishEntry': {
+      if (addBlocked('d:' + id)) break;
       const d = db.dishes.find(x => x.id === id);
       if (!d) break;
-      addEntry(makeDishEntry(d, 1, pickerTime()));
+      commitEntry(makeDishEntry(d, 1, pickerTime()));
       break;
     }
     case 'editEntry': entryEdit = id; break;
@@ -1021,15 +1065,25 @@ function activateUpdate(w) {
   wantReload = true;
   w.postMessage({ type: 'SKIP_WAITING' });
 }
-function showUpdateToast(onClick) {
+let toastT = null;
+// Gemeinsame Meldung unten: optional mit Knopf; ohne sticky verschwindet sie nach kurzer Zeit
+function notify(msg, action) {
   const t = $('#toast');
-  t.textContent = 'Neue Version verfügbar ';
-  const b = document.createElement('button');
-  b.className = 'btn sm primary';
-  b.textContent = 'Neu laden';
-  b.addEventListener('click', () => { t.hidden = true; onClick(); });
-  t.append(b);
+  clearTimeout(toastT);
+  t.innerHTML = '';
+  t.append(document.createTextNode(msg));
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'btn sm primary';
+    b.textContent = action.label;
+    b.addEventListener('click', () => { t.hidden = true; clearTimeout(toastT); action.onClick(); });
+    t.append(' ', b);
+  }
   t.hidden = false;
+  if (!action || !action.sticky) toastT = setTimeout(() => { t.hidden = true; }, action ? 5000 : 2200);
+}
+function showUpdateToast(onClick) {
+  notify('Neue Version verfügbar', { label: 'Neu laden', onClick, sticky: true });
 }
 function registerSW() {
   if (!('serviceWorker' in navigator) || !location.protocol.startsWith('http')) return;

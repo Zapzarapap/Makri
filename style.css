@@ -178,11 +178,53 @@ label input, label select { margin-top: 4px; color: var(--ink); }
 .scrollbox { max-height: calc(100dvh - 240px); max-height: calc(100vh - 240px); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding-bottom: 4px; }
 input[type="search"] { scroll-margin-top: 80px; }
 
-/* ---------- Update-Hinweis (wie bei Pixel Habits) ---------- */
+/* ---------- Eintragen (überarbeitet) ---------- */
+.day-nav { display: grid; grid-template-columns: 44px 1fr 44px; gap: 10px; align-items: center; }
+.day-nav .btn { padding: 8px 0; }
+.day-title { display: grid; gap: 6px; justify-items: center; min-width: 0; text-align: center; }
+.day-title b { font-size: 18px; }
+.day-title input { font-size: 14px; padding: 4px 8px; width: auto; }
+.card .badge { margin-top: 12px; }
+.kcal-big { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
+.kcal-big b { font-size: 40px; line-height: 1; color: var(--accent); }
+.kcal-big span { color: var(--muted); font-size: 16px; }
+.add-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.add-tabs .btn { padding: 12px 8px; }
+.picker-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.picker-head b { font-size: 16px; }
+.picker input[type="search"] { margin: 10px 0 4px; }
+.pick-item { padding: 12px 0; border-bottom: 2px dashed var(--soft); }
+.pick-item:last-child { border-bottom: 0; }
+.pick-info small { display: block; color: var(--muted); font-size: 13px; }
+.pick-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.pick-controls label { min-width: 0; }
+.pick-controls input, .pick-controls select { width: 100%; flex: none; }
+.pick-controls .add { grid-column: 1 / -1; padding: 11px 10px; }
+.pick-item > .add { width: 100%; margin-top: 8px; padding: 11px 10px; }
+.entry { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 2px dashed var(--soft); }
+.entry:last-child { border-bottom: 0; }
+.entry-time { font-weight: 700; color: var(--accent); font-size: 15px; min-width: 46px; }
+.entry-info { min-width: 0; }
+.entry-info b { overflow-wrap: anywhere; }
+.entry-info small { display: block; color: var(--muted); font-size: 13px; }
+.entry-kcal { font-weight: 700; text-align: right; min-width: 56px; }
+.entry-kcal small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+.icon-btn { width: 40px; height: 40px; flex: 0 0 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 16px; background: var(--panel); border: 2px solid var(--line); }
+.icon-btn.danger-txt { color: var(--miss); }
+.entry.is-new { animation: flashNew 1.4s ease-out; }
+@keyframes flashNew { from { background: var(--soft); } to { background: transparent; } }
+.ee-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ee-grid label { min-width: 0; }
+.ee-grid .span2 { grid-column: 1 / -1; }
+.ee-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.entry-edit input, .entry-edit select { width: 100%; flex: none; }
+
+/* ---------- Meldung unten (Knopf optional) ---------- */
 .toast {
   position: fixed; bottom: calc(96px + env(safe-area-inset-bottom)); left: 50%; z-index: 60;
-  transform: translateX(-50%); display: flex; align-items: center; gap: 12px;
-  padding: 8px 8px 8px 16px; font-weight: 600; white-space: nowrap;
+  transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding: 10px 12px; font-weight: 600; text-align: left; line-height: 1.3;
   color: var(--bg); background: var(--ink); border: 3px solid var(--line); box-shadow: 4px 4px 0 rgba(0, 0, 0, .3);
 }
 .toast .btn { box-shadow: 2px 2px 0 rgba(0, 0, 0, .35); }

@@ -16,6 +16,12 @@
     ['couscous', 'Couscous (roh)', 100, 'g', 0, 360, 12, 73, 1, 1.5],
     ['quinoa', 'Quinoa (roh)', 100, 'g', 0, 360, 14, 57, 0.9, 6],
 
+    // Wurst & Aufschnitt
+    ['kochschinken', 'Kochschinken', 100, 'g', 0, 110, 19, 1, 0.5, 3.5],
+    ['salami', 'Salami', 100, 'g', 0, 400, 22, 1, 0.5, 34],
+    ['serrano-schinken', 'Serrano-Schinken', 100, 'g', 0, 250, 30, 0, 0, 14],
+    ['haehnchen-aufschnitt', 'Hähnchenbrust-Aufschnitt', 100, 'g', 0, 105, 19, 1.5, 1, 2.5],
+
     // Fleisch & Fisch
     ['haehnchenbrust', 'Hähnchenbrustfilet (roh)', 100, 'g', 0, 110, 23, 0, 0, 1.5],
     ['haehnchenoberkeule', 'Hähnchenoberkeule ohne Haut (roh)', 100, 'g', 0, 120, 20, 0, 0, 4],
@@ -89,7 +95,7 @@
   ];
 
   window.MAKRI_SEED = {
-    version: 2,
+    version: 3,
     foods: rows.map(([id, name, refAmount, unit, weight, kcal, protein, carbs, sugar, fat]) => {
       const f = { id: 'std-' + id, name, refAmount, unit, kcal, protein, carbs, sugar, fat, builtin: true };
       if (weight) { f.weight = weight; f.weightUnit = 'g'; }
