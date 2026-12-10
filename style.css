@@ -130,7 +130,11 @@ input.num { width: 90px; flex: 0 0 90px; text-align: right; }
 select.unit, input.unit { width: 130px; flex: 0 0 130px; }label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
 label input, label select { margin-top: 4px; color: var(--ink); }
 .form { display: grid; gap: 12px; margin-bottom: 4px; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.form { grid-template-columns: minmax(0, 1fr); }
+.form label, .grid2 label { min-width: 0; max-width: 100%; }
+/* Datums- und Zeitfelder: passen sich der Box an, auch in Safari/iOS */
+input[type="date"], input[type="time"], input[type="search"] { display: block; width: 100%; max-width: 100%; min-width: 0; -webkit-appearance: none; appearance: none; }
 .vh { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
 
 /* ---------- Eintragen ---------- */
@@ -228,3 +232,5 @@ input[type="search"] { scroll-margin-top: 80px; }
   color: var(--bg); background: var(--ink); border: 3px solid var(--line); box-shadow: 4px 4px 0 rgba(0, 0, 0, .3);
 }
 .toast .btn { box-shadow: 2px 2px 0 rgba(0, 0, 0, .35); }
+
+.day-title input[type="date"] { width: auto; display: inline-block; }
