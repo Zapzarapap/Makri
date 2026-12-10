@@ -254,7 +254,7 @@ function renderToday() {
   const tot = sumEntries(day);
   const goal = goalFor(cur);
   const isToday = cur === today();
-  const macros = NUT.filter(k => k !== 'kcal');
+  const shown = ['kcal', 'protein', 'sugar', 'fat'];
   const n = day.length;
 
   view.innerHTML = `
@@ -274,18 +274,17 @@ function renderToday() {
   </section>
 
   <section class="card">
-    <div class="kcal-big"><b>${fmt(tot.kcal)}</b><span>${goal ? '/ ' + fmt(goal.kcal) + ' kcal' : 'kcal'}</span></div>
-    ${goal
-      ? macros.map(k => bar(k, tot[k], goal[k])).join('')
-      : '<p class="muted">Noch keine Ziele. Lege sie unter Verwalten an.</p>'}
-  </section>
-
-  <section class="card">
     <div class="add-tabs">
       <button class="btn${picker && picker.kind === 'food' ? ' primary' : ''}" data-act="pick" data-kind="food">+ Lebensmittel</button>
       <button class="btn${picker && picker.kind === 'dish' ? ' primary' : ''}" data-act="pick" data-kind="dish">+ Gericht</button>
     </div>
     ${picker ? pickerHtml() : ''}
+  </section>
+
+  <section class="card">
+    <h2>Tagesstand</h2>
+    ${shown.map(k => bar(k, tot[k], goal ? goal[k] : null)).join('')}
+    ${goal ? '' : '<p class="muted">Noch keine Ziele. Lege sie unter Verwalten an.</p>'}
   </section>
 
   <section class="card">
@@ -1067,14 +1066,14 @@ view.addEventListener('submit', e => {
   else if (f.id === 'entryEditForm') { saveEntryEdit(f); render(); }
 });
 
-render();
 
 /* ---------- Updates (Service Worker, siehe sw.js) ---------- */
 let reloading = false;
-let wantReload = false; // nur neu laden, wenn der Wechsel angefordert wurde
+let wantReload = false; // nur neu laden, wenn der Wechsel angefordert wurde (Start oder „Neu laden“)
 function activateUpdate(w) {
   if (!w) return;
   wantReload = true;
+  try { sessionStorage.setItem('makri-update-at', String(Date.now())); } catch (e) { /* egal */ }
   w.postMessage({ type: 'SKIP_WAITING' });
 }
 let toastT = null;
@@ -1094,31 +1093,68 @@ function notify(msg, action) {
   t.hidden = false;
   if (!action || !action.sticky) toastT = setTimeout(() => { t.hidden = true; }, action ? 5000 : 2200);
 }
-function showUpdateToast(onClick) {
-  notify('Neue Version verfügbar', { label: 'Neu laden', onClick, sticky: true });
+function offerUpdate(w) {
+  notify('Neue Version verfügbar', { label: 'Neu laden', onClick: () => activateUpdate(w), sticky: true });
 }
-function registerSW() {
-  if (!('serviceWorker' in navigator) || !location.protocol.startsWith('http')) return;
+function watchUpdates(reg) {
+  const track = w => w && w.addEventListener('statechange', () => {
+    if (w.state === 'installed' && navigator.serviceWorker.controller) offerUpdate(w);
+  });
+  if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg.waiting);
+  track(reg.installing);
+  reg.addEventListener('updatefound', () => track(reg.installing));
+  // iOS hält die App lange im Speicher: beim Zurückkehren nach Updates sehen (höchstens alle 10 min)
+  let last = Date.now();
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || Date.now() - last < 600000) return;
+    last = Date.now();
+    reg.update().catch(() => {});
+  });
+}
+/**
+ * Service Worker registrieren. Wartet beim Start schon eine neue Version, wird sie
+ * gleich aktiviert und die Seite neu geladen (Kaltstart, noch nichts angezeigt) –
+ * so läuft schon der erste Neustart nach einem Update mit der neuen Version.
+ * → true, wenn neu geladen wird (dann nicht weiter starten).
+ */
+async function registerSW() {
+  if (!('serviceWorker' in navigator) || !location.protocol.startsWith('http')) return false;
   let hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController) { hadController = true; return; } // erster Besuch, kein Update
+    if (!hadController) { hadController = true; return; } // erster Besuch: kein Update
     if (reloading) return;
-    if (!wantReload) { showUpdateToast(() => location.reload()); return; }
+    if (!wantReload) { notify('Neue Version aktiv', { label: 'Neu laden', onClick: () => location.reload(), sticky: true }); return; }
     reloading = true;
     location.reload();
   });
-  navigator.serviceWorker.register('sw.js').then(reg => {
-    const offer = w => { if (w) showUpdateToast(() => activateUpdate(w)); };
-    const track = w => w && w.addEventListener('statechange', () => {
-      if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w);
+  if (!navigator.serviceWorker.controller) {
+    // Erster Besuch (bzw. ohne aktiven SW): nicht auf die Registrierung warten
+    navigator.serviceWorker.register('sw.js').then(watchUpdates).catch(() => {});
+    return false;
+  }
+  let reg;
+  try { reg = await navigator.serviceWorker.register('sw.js'); } catch (e) { return false; }
+  let recent = 0;
+  try { recent = Date.now() - Number(sessionStorage.getItem('makri-update-at') || 0); } catch (e) { /* egal */ }
+  if (reg.waiting && navigator.serviceWorker.controller && recent > 15000) {
+    // Nachricht wiederholen, bis der SW übernimmt (sie kann beim Kaltstart verloren gehen);
+    // reagiert er nicht, nach 2,5 s normal weiter starten.
+    const w = reg.waiting;
+    const switched = await new Promise(res => {
+      const iv = setInterval(() => (reg.waiting === w ? w.postMessage({ type: 'SKIP_WAITING' }) : null), 400);
+      const t = setTimeout(() => { clearInterval(iv); wantReload = false; res(false); }, 2500);
+      navigator.serviceWorker.addEventListener('controllerchange', () => { clearInterval(iv); clearTimeout(t); res(true); }, { once: true });
+      activateUpdate(w);
     });
-    if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
-    track(reg.installing);
-    reg.addEventListener('updatefound', () => track(reg.installing));
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) reg.update().catch(() => {});
-    });
-  }).catch(() => {});
+    if (switched) return true;
+  }
+  watchUpdates(reg);
+  return false;
 }
-registerSW();
+
+/* ---------- Start ---------- */
+(async () => {
+  if (await registerSW()) return; // lädt gerade mit neuer Version neu
+  render();
+})();
 
