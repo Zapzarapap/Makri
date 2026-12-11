@@ -98,12 +98,18 @@
     ['chips', 'Kartoffelchips', 100, 'g', 0, 540, 6, 52, 0.5, 35],
     ['gummibaerchen', 'Gummibärchen', 100, 'g', 0, 343, 6.9, 77, 48, 0],
 
+    ['pizzamehl', 'Pizzamehl (Weizen Type 405)', 100, 'g', 0, 350, 10.5, 74, 0.5, 1.2],
+    ['frischhefe', 'Frische Hefe', 100, 'g', 0, 105, 12.5, 3.9, 0, 0.8],
+    ['salz', 'Speisesalz', 100, 'g', 0, 0, 0, 0, 0, 0],
+    ['tomatensosse', 'Tomatensoße (Passata-Art)', 100, 'g', 0, 35, 1.5, 5.5, 4.5, 1],
+    ['wasser', 'Wasser', 100, 'ml', 0, 0, 0, 0, 0, 0],
+
     // Getränke
     ['orangensaft', 'Orangensaft', 100, 'ml', 0, 45, 0.7, 10, 9, 0.2]
   ];
 
   window.MAKRI_SEED = {
-    version: 5,
+    version: 6,
     foods: rows.map(([id, name, refAmount, unit, weight, kcal, protein, carbs, sugar, fat]) => {
       const f = { id: 'std-' + id, name, refAmount, unit, kcal, protein, carbs, sugar, fat, builtin: true };
       if (weight) { f.weight = weight; f.weightUnit = 'g'; }
