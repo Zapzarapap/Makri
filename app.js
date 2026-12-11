@@ -254,7 +254,7 @@ function renderToday() {
   const tot = sumEntries(day);
   const goal = goalFor(cur);
   const isToday = cur === today();
-  const shown = ['kcal', 'protein', 'sugar', 'fat'];
+  const shown = ['kcal', 'protein', 'carbs', 'sugar', 'fat'];
   const n = day.length;
 
   view.innerHTML = `
