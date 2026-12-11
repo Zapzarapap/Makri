@@ -6,7 +6,7 @@
 // Antippen von „Neu laden“ schickt {type: 'SKIP_WAITING'} → aktivieren → die Seite lädt neu.
 // Beim Kaltstart aktiviert app.js einen wartenden SW automatisch.
 // Alle Daten liegen in localStorage → kein Datenverlust beim Neuladen.
-const VERSION = '1.1.5';
+const VERSION = '1.1.6';
 const CACHE = 'makri-' + VERSION;
 
 const SHELL = [
