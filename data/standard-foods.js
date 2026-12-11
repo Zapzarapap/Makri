@@ -21,6 +21,8 @@
     ['salami', 'Salami', 100, 'g', 0, 400, 22, 1, 0.5, 34],
     ['serrano-schinken', 'Serrano-Schinken', 100, 'g', 0, 250, 30, 0, 0, 14],
     ['haehnchen-aufschnitt', 'Hähnchenbrust-Aufschnitt', 100, 'g', 0, 105, 19, 1.5, 1, 2.5],
+    ['mettwurst', 'Mettwurst', 100, 'g', 0, 320, 14, 1, 0.5, 29],
+    ['hirsch-mettwurst', 'Hirsch-Mettwurst', 100, 'g', 0, 265, 17, 1, 0.5, 21],
 
     // Fleisch & Fisch
     ['haehnchenbrust', 'Hähnchenbrustfilet (roh)', 100, 'g', 0, 110, 23, 0, 0, 1.5],
@@ -42,6 +44,7 @@
     ['frischkaese', 'Frischkäse Doppelrahmstufe', 100, 'g', 0, 340, 5.5, 3.5, 3, 34],
     ['mozzarella', 'Mozzarella (Kuhmilch)', 100, 'g', 0, 250, 18, 2, 1, 19],
     ['gouda', 'Gouda (45 % Fett i. Tr.)', 100, 'g', 0, 356, 25, 1, 0.5, 27],
+    ['parmesan', 'Parmesan (gerieben)', 100, 'g', 0, 390, 36, 0.5, 0.5, 27],
     ['ei', 'Ei (Größe M)', 1, 'Stück', 60, 93, 7.8, 0.7, 0.6, 6.6],
     ['butter', 'Butter', 1, 'EL', 15, 111, 0.1, 0.1, 0.1, 12.3],
 
@@ -100,7 +103,7 @@
   ];
 
   window.MAKRI_SEED = {
-    version: 4,
+    version: 5,
     foods: rows.map(([id, name, refAmount, unit, weight, kcal, protein, carbs, sugar, fat]) => {
       const f = { id: 'std-' + id, name, refAmount, unit, kcal, protein, carbs, sugar, fat, builtin: true };
       if (weight) { f.weight = weight; f.weightUnit = 'g'; }
