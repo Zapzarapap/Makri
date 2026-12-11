@@ -27,4 +27,4 @@ Repo-Einstellungen → Pages → Branch `main`, Ordner `/ (root)`. Danach ist di
 
 ## Standard-Lebensmittel
 
-`data/standard-foods.js` enthält eine Basis-Tabelle mit 78 gängigen Lebensmitteln (Getreide, Fleisch, Milchprodukte, Gemüse, Obst, Öle, Gewürze, Süßes). Die Werte sind gerundete Richtwerte und sollten vor dem Vertrauen gegengeprüft werden. Beim ersten Start werden sie übernommen und als „Standard“ markiert. Gelöschte Standard-Lebensmittel kommen nach einem Neustart nicht zurück. Die Tabelle wird erweitert, indem man Einträge in die Datei einträgt und `seedVersion` erhöht.
+`data/standard-foods.js` enthält eine Basis-Tabelle mit 79 gängigen Lebensmitteln (Getreide, Fleisch, Milchprodukte, Gemüse, Obst, Öle, Gewürze, Süßes). Die Werte sind gerundete Richtwerte und sollten vor dem Vertrauen gegengeprüft werden. Beim ersten Start werden sie übernommen und als „Standard“ markiert. Gelöschte Standard-Lebensmittel kommen nach einem Neustart nicht zurück. Die Tabelle wird erweitert, indem man Einträge in die Datei einträgt und `seedVersion` erhöht.
