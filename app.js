@@ -33,7 +33,10 @@ function applySeed() {
   if (!seed || (db.seedVersion || 0) >= seed.version) return;
   db.seedRemoved = db.seedRemoved || [];
   seed.foods.forEach(f => {
-    if (!db.foods.some(x => x.id === f.id) && !db.seedRemoved.includes(f.id)) db.foods.push({ ...f });
+    if (db.seedRemoved.includes(f.id)) return;
+    const i = db.foods.findIndex(x => x.id === f.id);
+    if (i < 0) db.foods.push({ ...f });
+    else if (!db.foods[i].userEdited) db.foods[i] = { ...f }; // Standardwerte aktualisieren, solange nicht selbst bearbeitet
   });
   db.seedVersion = seed.version;
   save();
@@ -666,6 +669,8 @@ function saveFood(fd) {
     food.weightUnit = fd.get('weightUnit') === 'ml' ? 'ml' : 'g';
   }
   if (!food.name) return;
+  if (editFood && String(editFood.id).startsWith('std-')) food.userEdited = true;
+  if (editFood && editFood.builtin) food.builtin = true;
 
   // Ändert sich die Einheit so, dass Gerichte nicht mehr passen, erst anpassen lassen
   const conflicts = editFood ? conflictsFor(food) : [];

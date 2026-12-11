@@ -110,7 +110,7 @@
   ];
 
   window.MAKRI_SEED = {
-    version: 9,
+    version: 10,
     foods: rows.map(([id, name, refAmount, unit, weight, kcal, protein, carbs, sugar, fat]) => {
       const f = { id: 'std-' + id, name, refAmount, unit, kcal, protein, carbs, sugar, fat, builtin: true };
       if (weight) { f.weight = weight; f.weightUnit = 'g'; }
